@@ -1,17 +1,15 @@
 """Run with python -m unittest tests.test_browser -v in Chromium or Playwright WebKit."""
 import json
 import os
-import tempfile
 import unittest
-from pathlib import Path
 
 from playwright.sync_api import expect
 
-from scripts.release import ROOT, git, release_info, runtime_files, upgrade_ref
+from scripts.release import ROOT, release_info, upgrade_ref
 from tests.browser_support import (
     ENGINE, FIXTURE, FIXTURE_TEXT, NOW, PREVIOUS, ROSTER, TODAY, TOMORROW,
     VERSION, VIEWS, YESTERDAY, BrowserCase, assert_stats, get_download, navigate,
-    persisted, restore, stored_text, wait_cache, wait_for,
+    persisted, restore, runtime_at, stored_text, wait_cache, wait_for,
 )
 
 
@@ -173,13 +171,7 @@ class BrowserRegression(BrowserCase):
 
     def test_old_version_auto_update_and_offline(self):
         previous_ref = upgrade_ref(release_info(), os.environ.get('UPGRADE_BASE_REF') or None)
-        worker = git('show', f'{previous_ref}:sw.js').decode()
-        with tempfile.TemporaryDirectory() as folder:
-            previous = Path(folder)
-            for name in runtime_files(worker):
-                entry = previous / name
-                entry.parent.mkdir(parents=True, exist_ok=True)
-                entry.write_bytes(git('show', f'{previous_ref}:{name}'))
+        with runtime_at(previous_ref) as previous:
             with self.app(seed=FIXTURE_TEXT, previous=previous) as (page, context):
                 expect(page).to_have_title(f'每日派車管理 V{PREVIOUS}')
                 wait_cache(page, PREVIOUS)

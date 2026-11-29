@@ -1,0 +1,190 @@
+"""Synthetic fixtures for classification and lossless roster text import."""
+import json
+
+from playwright.sync_api import expect
+
+from tests.browser_support import (
+    FICTIONAL_ROW, FIXTURE, FIXTURE_TEXT, TODAY, TOMORROW, BrowserCase,
+    assert_stats, get_download, navigate, persisted, runtime_at, stored_text,
+)
+
+
+def vehicle(id, unit, **fields):
+    return dict(FICTIONAL_ROW, id=id, unit=unit, **fields)
+
+
+def show_import(page, text):
+    page.locator('[data-view="overview"]').click()
+    page.locator('[data-quick="import"]').click()
+    page.locator('#source').fill(text)
+    page.locator('#parse').click()
+    expect(page.locator('#preview')).to_be_visible()
+
+
+def apply_import(page, *, accept=True):
+    page.once('dialog', lambda dialog: dialog.accept() if accept else dialog.dismiss())
+    page.locator('#apply').click()
+    if accept:
+        expect(page.locator('#toast')).to_have_text('已套用名單')
+
+
+SAMPLE_TEXT = """衛
+☑ 軍８－０００００ 虛構衛甲、虛構衛乙
+其他
+軍1-00000 虛構其他甲、虛構其他乙
+其他：
+軍2-00000 虛構其他丙、虛構其他丁（待命）
+其他｜車種統計
+軍3-00000 虛構其他戊、虛構其他己（臨時不派） 備註：虛構｜輕戰 1
+虛構勤務中心
+軍A-00000 虛構中心甲、虛構中心乙
+排組：虛構臨勤Ａ｜外勤
+軍B-00000 虛構臨勤甲、虛構臨勤乙
+虛構待辨識標題？參考軍Q-00000
+軍C-00000 虛構待確認甲、虛構待確認乙
+排組：
+軍D-00000 虛構待確認丙、虛構待確認丁
+註：軍1-00000 星期一車長派虛構週一、二～五派虛構平日
+"""
+
+
+class RosterRegression(BrowserCase):
+    def test_manual_group_names_and_unrecognized_heading_preview(self):
+        with self.app(width=320, seed=FIXTURE_TEXT) as (page, _):
+            show_import(page, SAMPLE_TEXT)
+            expect(page.locator('#parseResult')).to_contain_text('辨識 8 輛')
+            for line in ('衛：1 輛', '其他：3 輛', '虛構勤務中心：1 輛', '虛構臨勤Ａ｜外勤：1 輛', '待確認：2 輛'):
+                expect(page.locator('#parseResult')).to_contain_text(line)
+            expect(page.locator('#importWarning')).to_be_visible()
+            expect(page.locator('#importWarning')).to_contain_text('2 輛排組待確認')
+            expect(page.locator('#importWarning')).to_contain_text('虛構待辨識標題？')
+            self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
+            self.assertEqual(stored_text(page), FIXTURE_TEXT)
+            apply_import(page)
+            rows = {row['id']: row for row in persisted(page)['rows']}
+            expected = ['衛', '其他', '其他', '其他', '虛構勤務中心', '虛構臨勤Ａ｜外勤', '待確認', '待確認']
+            self.assertEqual([row['unit'] for row in rows.values()], expected)
+            self.assertTrue(rows['軍8-00000']['checked'])
+            self.assertEqual(rows['軍2-00000']['status'], '待命')
+            self.assertEqual(rows['軍3-00000']['status'], '臨時不派')
+            self.assertEqual(rows['軍3-00000']['note'], '虛構｜輕戰 1')
+            self.assertEqual(rows['軍1-00000']['captain'], '虛構平日')
+            self.assertEqual(persisted(page)['base'], FIXTURE['base'])
+            self.assertEqual(persisted(page)['history'], FIXTURE['history'])
+
+    def test_roster_round_trip_preserves_fields_and_view_groups(self):
+        custom = '虛構｜臨勤・長名稱'
+        rows = [
+            vehicle('軍Z-00000', custom, status='另有任務', checked=True, captain='', driver='虛構駕駛Ａ、代理',
+                    task='虛構任務：保留空格　與備註字樣\n虛構次行',
+                    note='虛構備註：有任務：及車號\n☐ 軍Q-00000 虛構文字\r\n其他｜輕戰 99',
+                    rule={'mon': '虛構週一', 'week': '虛構平日'}),
+            vehicle('軍8-00000', '衛', status='故障維修', task='虛構維修任務'),
+            vehicle('軍1-00000', '其他', checked=True, note='虛構有「｜」的備註', task='虛構其他任務'),
+            vehicle('軍2-00000', '其他', status='臨時不派', captain='虛構值班員', driver=''),
+            vehicle('軍3-00000', '保', status='不派', task=''),
+            vehicle('軍B-00000', '其他', status='待命', task='虛構其他任務'),
+            vehicle('軍C-00000', '空車', status='空車', captain='', driver='', task='', note=''),
+        ]
+        original = dict(FIXTURE, rows=rows)
+        baseline = json.dumps(original, ensure_ascii=False)
+        with self.app(seed=baseline) as (page, _):
+            navigate(page, 'records')
+            name, exported = get_download(page, '#export')
+            self.assertEqual(name, f'派車-{TODAY}.txt')
+            report_text = exported.decode('utf-8')
+            self.assertIn('【原始欄位・供重新匯入】', report_text)
+            self.assertIn('其他｜輕戰 1、悍馬 1、軍B 1', report_text)
+            page.locator('#nextDate').click()
+            show_import(page, report_text.replace('\n', '\r\n'))
+            expect(page.locator('#parseResult')).to_contain_text('辨識 7 輛')
+            expect(page.locator('#parseResult')).to_contain_text('其他：3 輛')
+            expect(page.locator('#importWarning')).to_be_hidden()
+            apply_import(page, accept=False)
+            self.assertEqual(stored_text(page), baseline)
+            apply_import(page)
+            self.assertEqual(persisted(page), dict(original, history={**FIXTURE['history'], TOMORROW: rows}))
+
+            expected_groups = ['保', '衛', '其他', '空車', custom]
+            navigate(page, 'overview')
+            self.assertEqual(page.locator('#groupProgress [data-unit]').evaluate_all(
+                'buttons => buttons.map(button => button.dataset.unit)'), expected_groups)
+            navigate(page, 'dispatch')
+            self.assertEqual(page.locator('#list [data-group]').evaluate_all(
+                'details => details.map(item => item.dataset.group)'), expected_groups)
+            expect(page.locator('[data-group="其他"] [data-edit]')).to_have_count(3)
+            navigate(page, 'statistics')
+            expect(page.locator('#stats tbody th')).to_have_text(expected_groups)
+            expect(page.locator('#stats tbody tr').filter(has_text='其他').locator('td').last).to_have_text('3')
+            assert_stats(page, len(rows))
+            expect(page.locator('#taskStats .chart-row').filter(has_text='虛構其他任務').locator('b')).to_have_text('2 輛')
+            navigate(page, 'records')
+            _, second = get_download(page, '#export')
+            original_report = report_text.split('【原始欄位・供重新匯入】', 1)[0]
+            reimported_report = second.decode('utf-8').split('【原始欄位・供重新匯入】', 1)[0]
+            self.assertEqual(reimported_report, original_report.replace(TODAY, TOMORROW, 1))
+
+    def test_imports_text_exported_by_v93_including_summary_and_group_counts(self):
+        rows = [
+            vehicle('軍1-00000', '衛', checked=True, task='虛構任務 軍P-00000',
+                    note='虛構備註 任務：此片語仍是備註\n虛構多行備註'),
+            vehicle('軍2-00000', '其他', status='臨時不派', checked=True),
+            vehicle('軍3-00000', '虛構｜勤務中心', status='另有任務', task='虛構交接任務\n虛構任務次行'),
+            vehicle('軍T-00000', '空車', status='正常派車', task='虛構測試任務'),
+        ]
+        with runtime_at('v9.3') as previous:
+            with self.app(seed=json.dumps(dict(FIXTURE, rows=rows), ensure_ascii=False), previous=previous) as (page, _):
+                navigate(page, 'records')
+                _, text = get_download(page, '#export')
+
+        with self.app(seed=FIXTURE_TEXT) as (page, _):
+            report = text.decode('utf-8')
+            malformed = report.replace('衛｜輕戰 1', '衛｜輕戰 2', 1)
+            show_import(page, malformed)
+            expect(page.locator('#importWarning')).to_contain_text('舊報表「衛」列出 2 輛，辨識到 1 輛')
+            expect(page.locator('#apply')).to_be_disabled()
+            self.assertEqual(stored_text(page), FIXTURE_TEXT)
+            show_import(page, report)
+            expect(page.locator('#parseResult')).to_contain_text('辨識 4 輛')
+            expect(page.locator('#importWarning')).to_be_hidden()
+            apply_import(page)
+            self.assertEqual(sorted(persisted(page)['rows'], key=lambda row: row['id']),
+                             sorted(rows, key=lambda row: row['id']))
+            self.assertEqual(persisted(page)['history'], FIXTURE['history'])
+            self.assertEqual(persisted(page)['base'], FIXTURE['base'])
+
+    def test_duplicate_source_vehicle_cannot_merge_into_fixed_or_daily_records(self):
+        text = '衛\n軍Ａ－０００００ 虛構甲、虛構乙\n其他\n軍A-00000 虛構丙、虛構丁'
+        with self.app(seed=FIXTURE_TEXT) as (page, _):
+            show_import(page, text)
+            page.locator('#importMode').select_option('merge')
+            expect(page.locator('#importWarning')).to_contain_text('重複車號：軍A-00000（衛、其他）')
+            expect(page.locator('#apply')).to_be_disabled()
+            self.assertEqual(stored_text(page), FIXTURE_TEXT)
+
+    def test_edited_or_incomplete_complete_report_is_not_applied(self):
+        with self.app(seed=FIXTURE_TEXT) as (page, _):
+            navigate(page, 'records')
+            _, exported = get_download(page, '#export')
+            full = exported.decode('utf-8-sig')
+            for invalid in (
+                full.replace('虛構測試組｜', '其他｜', 1),
+                full.split('【原始欄位・供重新匯入】', 1)[0],
+                full.replace('"checked":true', '"checked":false', 1),
+            ):
+                with self.subTest(sample=invalid.splitlines()[-1][:35]):
+                    show_import(page, invalid)
+                    expect(page.locator('#importWarning')).to_contain_text('無法套用')
+                    expect(page.locator('#apply')).to_be_disabled()
+                    self.assertEqual(stored_text(page), FIXTURE_TEXT)
+
+    def test_add_and_edit_menu_offer_other_before_empty_unit(self):
+        with self.app(seed=FIXTURE_TEXT) as (page, _):
+            navigate(page, 'dispatch')
+            for editor in ('#newCar', '[data-edit]'):
+                page.locator(editor).click()
+                expect(page.locator('#eUnit')).to_have_attribute('list', 'unitOptions')
+                options = page.locator('#unitOptions option').evaluate_all('options => options.map(option => option.value)')
+                self.assertEqual(options[options.index('衛') + 1:options.index('衛') + 3], ['其他', '空車'])
+                page.locator('#closeEditor').click()
+            self.assertEqual(stored_text(page), FIXTURE_TEXT)
