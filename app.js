@@ -1029,11 +1029,15 @@ $('apply').onclick = async () => {
 function report(date, rows, pending = false) {
   const shown = pending ? rows.filter(car => normal(car) && !car.checked) : rows;
   const {total, required, done} = counts(rows);
+  const statusCounts = STATUS.slice(1)
+    .map(status => [status, rows.filter(car => car.status === status).length])
+    .filter(([status, count]) => status === '不派' || count > 0);
+  const tasks = taskCounts(rows).filter(([, count]) => count > 0);
   return [
     `${date} 派車確認表`,
-    `列管${total}輛／應派${required}輛／已派${done}輛／未確認${required - done}輛`,
-    ...STATUS.slice(1).map(status => `${status}：${rows.filter(car => car.status === status).length}輛`),
-    ...taskCounts(rows).map(([task, count]) => `任務 ${task}：${count}輛`),
+    `列管${total}輛 / 應派${required}輛 / 已派${done}輛 / 未確認${required - done}輛`,
+    ...statusCounts.map(([status, count]) => `${status}：${count}輛`),
+    ...tasks.map(([task, count]) => `任務 ${task}：${count}輛`),
     REPORT_CREW,
     ...rosterGroups(shown).flatMap(([unit, cars]) => {
       const types = [...new Set(cars.map(type))];
@@ -1156,7 +1160,7 @@ function applyWaiting() {
 function offerWorker(w){if(!w)return;waitingWorker=w;versionMsg('新版本已下載，編輯完成後自動更新。');applyWaiting();}
 async function checkVersion(manual=false){if(!reg){if(manual)versionMsg('自動更新需使用 HTTPS 網站及支援 Service Worker 的瀏覽器。');return;}try{await reg.update();if(reg.waiting&&navigator.serviceWorker.controller)offerWorker(reg.waiting);else if(manual&&!updating)versionMsg('已檢查更新；如有新版將自動套用。');}catch(e){if(manual)versionMsg('目前無法連線檢查，仍可使用本機資料。');}}
 $('checkVersion').onclick=()=>checkVersion(true);
-if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V9.4｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V9.4｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V9.4｜目前環境不支援自動更新');
+if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V9.5｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V9.5｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V9.5｜目前環境不支援自動更新');
 
 window.addEventListener('focus', () => {
   refreshDate();

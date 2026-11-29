@@ -1,10 +1,11 @@
-"""Synthetic fixtures for classification and lossless roster text import."""
+"""Synthetic fixtures for classification, text import and reports."""
 import json
+from datetime import datetime
 
 from playwright.sync_api import expect
 
 from tests.browser_support import (
-    FICTIONAL_ROW, FIXTURE, FIXTURE_TEXT, TODAY, TOMORROW, BrowserCase,
+    FICTIONAL_ROW, FIXTURE, FIXTURE_TEXT, TODAY, TOMORROW, YESTERDAY, BrowserCase,
     assert_stats, get_download, navigate, persisted, runtime_at, stored_text,
 )
 
@@ -188,3 +189,110 @@ class RosterRegression(BrowserCase):
                 self.assertEqual(options[options.index('衛') + 1:options.index('衛') + 3], ['其他', '空車'])
                 page.locator('#closeEditor').click()
             self.assertEqual(stored_text(page), FIXTURE_TEXT)
+
+
+CAPTURE_CLIPBOARD = """
+Object.defineProperty(navigator, 'clipboard', {value: {
+    async writeText(text) {
+        if (window.fixtureRejectClipboard) throw new DOMException('Synthetic denial', 'NotAllowedError');
+        window.fixtureClipboardText = text;
+    }
+}});
+document.execCommand = () => false;
+"""
+
+
+class ReportSummary(BrowserCase):
+    def test_mobile_example_agrees_across_preview_download_and_sharing(self):
+        day = '2026-12-01'
+        rows = [
+            vehicle(f'軍T-{index:05d}', '虛構手機測試排組',
+                    status='正常派車' if index < 27 else '不派',
+                    task='消防編組' if index < 3 else '')
+            for index in range(31)
+        ]
+        seed = json.dumps(dict(FIXTURE, date=day, rows=rows), ensure_ascii=False)
+        expected = [
+            f'{day} 派車確認表',
+            '列管31輛 / 應派27輛 / 已派0輛 / 未確認27輛',
+            '不派：4輛',
+            '任務 消防編組：3輛',
+            '左車長、右駕駛',
+        ]
+        for width in (320, 390, 430):
+            with self.subTest(width=width), self.app(
+                width=width, seed=seed, init=CAPTURE_CLIPBOARD,
+                time=datetime.fromisoformat(day + 'T12:00:00+08:00')
+            ) as (page, _):
+                navigate(page, 'settings')
+                page.locator('#fontSize').select_option('large')
+                expect(page.locator('html')).to_have_css('font-size', '19px')
+                navigate(page, 'records')
+                page.locator(f'[data-preview-date="{day}"]').click()
+                preview = page.locator('#historyText')
+                expect(preview).to_be_visible()
+                body = preview.text_content()
+                self.assertEqual(body.split('\n\n', 1)[0].splitlines(), expected)
+                self.assertTrue(preview.evaluate('pre => pre.scrollWidth <= pre.clientWidth + 1'))
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
+
+                if width == 320:
+                    _, exported = get_download(page, '#export')
+                    full_text = exported.decode('utf-8-sig')
+                    printable, marker, _ = full_text.partition('\n\n【原始欄位・供重新匯入】\n')
+                    self.assertTrue(marker)
+                    self.assertEqual(printable.replace('\n【派車管理完整名單 v1】', '', 1), body)
+
+                    page.locator('#copy').click()
+                    expect(page.locator('#toast')).to_have_text('已複製')
+                    self.assertEqual(page.evaluate('window.fixtureClipboardText'), full_text)
+
+                    page.evaluate('window.fixtureRejectClipboard = true')
+                    page.locator('#copyPending').click()
+                    fallback = page.locator('#copyFallback')
+                    expect(fallback).to_be_visible()
+                    pending = fallback.input_value()
+                    self.assertEqual(pending.split('\n\n', 1)[0].splitlines(), expected)
+                    self.assertNotIn('軍T-00027', pending)
+
+                self.assertEqual(stored_text(page), seed)
+
+    def test_fixed_zeros_and_ordered_nonzero_details_keep_chart_counts(self):
+        statuses = ['正常派車', '臨時不派', '另有任務', '待命', '故障維修', '空車']
+        rows = [
+            vehicle(f'軍T-{index:05d}', '虛構摘要排組', status=status, checked=index == 0, task='')
+            for index, status in enumerate(statuses)
+        ]
+        with_tasks = [dict(row) for row in rows]
+        with_tasks[0]['task'] = '虛構未來新增任務'
+        with_tasks[1]['task'] = '營外加油'
+        histories = {YESTERDAY: with_tasks, TOMORROW: rows}
+        seed = json.dumps(dict(FIXTURE, rows=[], history=histories), ensure_ascii=False)
+        with self.app(seed=seed) as (page, _):
+            navigate(page, 'records')
+            page.locator(f'[data-preview-date="{TODAY}"]').click()
+            preview = page.locator('#historyText')
+            self.assertEqual(preview.text_content().splitlines(), [
+                f'{TODAY} 派車確認表',
+                '列管0輛 / 應派0輛 / 已派0輛 / 未確認0輛',
+                '不派：0輛',
+                '左車長、右駕駛',
+            ])
+
+            for date, tasks in (
+                (YESTERDAY, ['任務 營外加油：1輛', '任務 虛構未來新增任務：1輛']),
+                (TOMORROW, []),
+            ):
+                page.locator(f'[data-preview-date="{date}"]').click()
+                self.assertEqual(preview.text_content().split('\n\n', 1)[0].splitlines(), [
+                    f'{date} 派車確認表',
+                    '列管6輛 / 應派1輛 / 已派1輛 / 未確認0輛',
+                    '不派：0輛', *(f'{status}：1輛' for status in statuses[1:]),
+                    *tasks, '左車長、右駕駛',
+                ])
+
+            page.locator(f'[data-date="{TOMORROW}"]').click()
+            navigate(page, 'statistics')
+            assert_stats(page, len(rows))
+            expect(page.locator('#taskStats .chart-row').filter(has_text='營外加油').locator('b')).to_have_text('0 輛')
+            self.assertEqual(stored_text(page), seed)
