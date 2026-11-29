@@ -1,16 +1,18 @@
 """Isolated local origin, synthetic records and shared browser assertions."""
 import json
 import os
+import tempfile
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 from time import monotonic, sleep
 
 from playwright.sync_api import expect, sync_playwright
 
-from scripts.release import ROOT, release_info
+from scripts.release import ROOT, git, release_info, runtime_files
 
 ENGINE = os.environ.get('BROWSER', 'chromium')
 KEY = 'dispatch-mobile-v5-local'
@@ -166,6 +168,18 @@ def assert_stats(page, total):
     tasks = page.locator('#taskStats progress').evaluate_all('(bars) => bars.map(bar => bar.value)')
     table = [int(value) for value in page.locator('#stats tfoot td').all_text_contents()]
     assert vehicle == table[:-1] and sum(vehicle) == sum(tasks) == table[-1] == total
+
+
+@contextmanager
+def runtime_at(ref):
+    worker = git('show', f'{ref}:sw.js').decode()
+    with tempfile.TemporaryDirectory() as folder:
+        previous = Path(folder)
+        for name in runtime_files(worker):
+            entry = previous / name
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_bytes(git('show', f'{ref}:{name}'))
+        yield previous
 
 
 class BrowserCase(unittest.TestCase):
