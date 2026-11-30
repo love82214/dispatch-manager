@@ -65,15 +65,15 @@ function readRosterReport(text) {
   return rejected('完整文字名單的原始欄位無效或含重複車號。');
 }
 
-function isReportPreamble(line, legacyReport) {
+function isReportPreamble(line, fromReport) {
   return REPORT_TITLE.test(line) ||
     /^(?:尚未建立紀錄[（(]固定編組預覽[）)]|左\s*車長\s*[、，,]\s*右\s*駕駛)$/.test(line) ||
     /^(?:日期(?:[:：\s]|$)|派車確認表?$|北測派車(?:\s|$)|(?:列管|應派)\s*\d+\s*(?:台|輛))/.test(line) ||
-    (legacyReport && (REPORT_STATUS.test(line) || /^任務\s+.*[:：]\s*\d+\s*輛$/.test(line)));
+    (fromReport && (REPORT_STATUS.test(line) || /^任務\s+.*[:：]\s*\d+\s*輛$/.test(line)));
 }
 
-function rosterUnitHeading(line, legacyReport, summary) {
-  if (legacyReport && summary) return summary[1].trim() || UNCONFIRMED_UNIT;
+function rosterUnitHeading(line, fromReport, summary) {
+  if (fromReport && summary) return summary[1].trim() || UNCONFIRMED_UNIT;
   const clean = line.replace(LINE_DECORATION, '').trim();
   const explicit = clean.match(/^(?:排組|單位)\s*[:：]\s*(.*)$/) ||
     clean.match(/^(?:【([^】]+)】|\[([^\]]+)\])$/);
@@ -88,10 +88,10 @@ function rosterUnitHeading(line, legacyReport, summary) {
   return /^[\p{L}\p{N}\s_·・－-]*(?:排|組|班|連|營|隊|中心|站|室)$/u.test(name) ? name : null;
 }
 
-function rosterVehicleFields(text, unit, legacyReport) {
+function rosterVehicleFields(text, unit, fromReport) {
   const matches = [...text.matchAll(FIELD_MARKERS)];
   const first = matches[0];
-  const second = first && !(legacyReport && first[1] === '備註') ? matches.find(m => m[1] !== first[1]) : null;
+  const second = first && !(fromReport && first[1] === '備註') ? matches.find(m => m[1] !== first[1]) : null;
   const markers = [first, second].filter(Boolean);
   const fields = {task: '', note: ''};
   let people = text.slice(0, markers[0]?.index ?? text.length).trim();
@@ -102,23 +102,25 @@ function rosterVehicleFields(text, unit, legacyReport) {
   }
 
   const explicit = [...people.matchAll(MARKED_STATUS)].pop();
-  const label = explicit && (!legacyReport || explicit.index + explicit[0].length === people.length)
+  const label = explicit && (!fromReport || explicit.index + explicit[0].length === people.length)
     ? explicit
-    : legacyReport ? null : people.match(PLAIN_STATUS);
-  const status = label?.[1] ?? (!legacyReport && unit === '空車' ? '空車' : '正常派車');
+    : fromReport ? null : people.match(PLAIN_STATUS);
+  const status = label?.[1] ?? (!fromReport && unit === '空車' ? '空車' : '正常派車');
   if (label) people = (people.slice(0, label.index) + people.slice(label.index + label[0].length)).trim();
 
   const extra = people.match(/[（(]([^）)]+)[）)]\s*$/);
-  if (extra && !legacyReport) {
+  if (extra && !fromReport) {
     fields.note = [fields.note, extra[1]].filter(Boolean).join('；');
     people = people.slice(0, extra.index).trim();
   }
   // The separator also preserves an intentionally empty left or right position.
-  const names = /[、，,／/]/.test(people) ? people.split(/\s*[、，,／/]\s*/)
-    : legacyReport ? [people] : people.split(/\s+/);
+  const separated = /[、，,／/]/.test(people);
+  const names = separated ? people.split(/\s*[、，,／/]\s*/) : fromReport ? [people] : people.split(/\s+/);
   const [captain = '', driver = '', ...additional] = names;
   if (additional.length) fields.note = [fields.note, additional.join('、')].filter(Boolean).join('；');
-  return {captain, driver, status, ...fields, additional: additional.length};
+  const unknownField = people.match(/(?:^|\s)([^\s:：、，,／/（）()]+)\s*[:：]/u)?.[1] ??
+    (fromReport && !label ? extra?.[1] : undefined);
+  return {captain, driver, status, ...fields, additional: additional.length, separated, unknownField};
 }
 
 function applyRosterRules(rows, rules, issues) {
@@ -139,26 +141,27 @@ function parsePlainRoster(text) {
   const rows = [], issues = [], ignored = [], rules = [];
   const seen = new Map();
   const reportedCounts = new Map();
+  const ignoredByUnit = new Map();
   const lines = text.split('\n');
-  const legacyReport = lines.slice(0, 3).some(line => REPORT_TITLE.test(line.trim()));
-  const preambleEnd = legacyReport ? lines.findIndex((line, index) =>
+  const fromReport = lines.slice(0, 3).some(line => REPORT_TITLE.test(line.trim()));
+  const preambleEnd = fromReport ? lines.findIndex((line, index) =>
     line.trim() === REPORT_CREW && !lines[index + 1]?.trim()) : -1;
   let unit = UNCONFIRMED_UNIT;
   let blocked = false;
 
   for (let index = preambleEnd + 1; index < lines.length; index++) {
     const line = lines[index].trim();
-    if (!line || isReportPreamble(line, legacyReport)) continue;
+    if (!line || isReportPreamble(line, fromReport)) continue;
     if (/^(?:註|備註|注)\s*[:：]/.test(line)) {
       rules.push(line);
       continue;
     }
     const summary = line.match(GROUP_STATISTICS);
-    const heading = rosterUnitHeading(line, legacyReport, summary);
+    const heading = rosterUnitHeading(line, fromReport, summary);
     const vehicle = line.match(VEHICLE_ID);
     const prefix = vehicle ? line.slice(0, vehicle.index).replace(LINE_DECORATION, '')
       .replace(/^[0-9０-９]+[.．、)）]\s*/, '') : '';
-    const startsRow = vehicle && (legacyReport ? /^[☑☐]\s*$/.test(prefix) : ROW_PREFIX.test(prefix));
+    const startsRow = vehicle && (fromReport ? /^[☑☐]\s*$/.test(prefix) : ROW_PREFIX.test(prefix));
     if (heading && !startsRow) {
       unit = heading;
       if (preambleEnd >= 0 && summary) {
@@ -174,20 +177,10 @@ function parsePlainRoster(text) {
       continue;
     }
 
-    const id = idNorm(vehicle[0]);
-    if (excluded(id)) {
-      ignored.push(id);
-      continue;
-    }
-    if (seen.has(id)) {
-      blocked = true;
-      issues.push(`第${index + 1}行重複車號：${id}（${seen.get(id)}、${unit}），請保留正確的一筆。`);
-      continue;
-    }
-    seen.set(id, unit);
+    const rowLine = index + 1;
     let rest = line.slice(vehicle.index + vehicle[0].length).replace(/^[:：\s]+/, '');
-    if (preambleEnd >= 0 && startsRow && /(?:任務|備註)\s*[:：]/.test(rest)) {
-      // In a legacy system report a row's final field can continue on the following lines.
+    if (preambleEnd >= 0 && /(?:任務|備註)\s*[:：]/.test(rest)) {
+      // A report row's final field can continue on the following lines.
       const details = [rest];
       while (index + 1 < lines.length) {
         const next = lines[index + 1].trim();
@@ -196,10 +189,23 @@ function parsePlainRoster(text) {
       }
       rest = details.join('\n').trimEnd();
     }
-    const {additional, ...fields} = rosterVehicleFields(rest, unit, legacyReport);
+    const id = idNorm(vehicle[0]);
+    if (excluded(id)) {
+      ignored.push(id);
+      ignoredByUnit.set(unit, (ignoredByUnit.get(unit) || 0) + 1);
+      continue;
+    }
+    if (seen.has(id)) {
+      blocked = true;
+      issues.push(`第${rowLine}行重複車號：${id}（${seen.get(id)}、${unit}），請保留正確的一筆。`);
+      continue;
+    }
+    seen.set(id, unit);
+    const {additional, separated, unknownField, ...fields} = rosterVehicleFields(rest, unit, fromReport);
     const checked = CHECKED_MARK.test(prefix);
     if (additional) issues.push(`${id}：多於兩個人員欄位，已放入備註。`);
-    if (legacyReport && fields.captain && !fields.driver) {
+    if (unknownField) issues.push(`${id}：無法辨識欄位「${unknownField}」，請核對人員或派遣狀態。`);
+    if (fromReport && !separated && fields.captain) {
       issues.push(`${id}：舊版文字只有一個姓名，請核對車長與駕駛欄位。`);
     } else if (fields.status === '正常派車' && (!fields.captain || !fields.driver)) {
       issues.push(`${id}：車長或駕駛未填，請確認。`);
@@ -209,9 +215,9 @@ function parsePlainRoster(text) {
   applyRosterRules(rows, rules, issues);
   for (const [name, expected] of reportedCounts) {
     const actual = rows.filter(car => car.unit === name).length;
-    if (actual !== expected) {
+    if (actual !== expected && actual + (ignoredByUnit.get(name) || 0) !== expected) {
       blocked = true;
-      issues.push(`舊報表「${name}」列出 ${expected} 輛，辨識到 ${actual} 輛。請核對排組或多行內容。`);
+      issues.push(`報表「${name}」列出 ${expected} 輛，辨識到 ${actual} 輛。請核對排組或多行內容。`);
     }
   }
   return {rows, issues, ignored, blocked};
@@ -234,9 +240,11 @@ const storageMessages = {
   conflict: '另一個分頁已變更本機資料。本頁已停止寫入，請重新載入後再操作。',
   unsupported: '此瀏覽器無法安全處理多分頁寫入。請使用支援 Web Locks 的瀏覽器開啟本網站。'
 };
+const STORAGE_VIEW_PREFIX = KEY + ':view:';
 let state = initial();
 let storedText;
 let storageProblem = '';
+let storageView = null;
 let writing = false;
 let restoreFailed = false;
 
@@ -264,10 +272,15 @@ function showStorageStatus() {
   $('downloadRaw').hidden = storageProblem !== 'recovery';
   $('storage').textContent = message || '資料保存在此瀏覽器。';
   renderDateSelection();
+  renderReviewControls();
 }
 
 function setStorageProblem(problem) {
   storageProblem = problem;
+  if (problem === 'conflict') {
+    reviewUndo = null;
+    releaseStorageView();
+  }
   showStorageStatus();
 }
 
@@ -275,7 +288,56 @@ function canWrite(restore = false) {
   return !storageProblem || storageProblem === 'failure' || (restore && storageProblem === 'recovery');
 }
 
-async function commitChange(change, {restore = false} = {}) {
+async function storageViewName(text) {
+  const input = new TextEncoder().encode(text === null ? 'absent' : 'present:' + text);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', input));
+  return STORAGE_VIEW_PREFIX + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function holdStorageView(name) {
+  const view = {name};
+  return new Promise((ready, failed) => {
+    navigator.locks.request(name, {mode: 'shared'}, () => new Promise(release => {
+      view.release = release;
+      storageView = view;
+      ready();
+    })).catch(error => {
+      if (storageView === view) setStorageProblem('conflict');
+      failed(error);
+    });
+  });
+}
+
+function releaseStorageView() {
+  const view = storageView;
+  storageView = null;
+  view?.release();
+}
+
+function hasNewerStorageView(held, name) {
+  return held.some(lock => lock.name.startsWith(STORAGE_VIEW_PREFIX) && lock.name !== name);
+}
+
+async function openStorageView() {
+  if (!navigator.locks || storedText === undefined) return false;
+  try {
+    return await navigator.locks.request(KEY, async () => {
+      const name = await storageViewName(storedText);
+      const {held} = await navigator.locks.query();
+      if (localStorage.getItem(KEY) !== storedText || hasNewerStorageView(held, name)) {
+        setStorageProblem('conflict');
+        return false;
+      }
+      await holdStorageView(name);
+      return true;
+    });
+  } catch {
+    if (storageProblem !== 'recovery') setStorageProblem('unsupported');
+    return false;
+  }
+}
+
+async function commitChange(change, {restore = false, preserveStoredFields = false} = {}) {
   if (writing || !canWrite(restore)) return false;
   if (!navigator.locks) {
     if (storageProblem === 'recovery') toast(storageMessages.unsupported);
@@ -284,21 +346,45 @@ async function commitChange(change, {restore = false} = {}) {
   }
   writing = true;
   try {
-    // Serialize writers in this origin. Compare the raw snapshot inside the lock,
-    // so a tab holding an older view cannot replace the latest saved records.
-    return await navigator.locks.request(KEY, () => {
+    if (!await storageViewReady) {
+      if (storageProblem === 'recovery') toast(storageMessages.unsupported);
+      return false;
+    }
+    return await navigator.locks.request(KEY, async () => {
+      // A tab's storage cache can lag behind a write even after this lock is granted.
+      // Check the browser's shared snapshot locks as well as the raw stored value.
+      const {held} = await navigator.locks.query();
       if (!canWrite(restore)) return false;
-      if (localStorage.getItem(KEY) !== storedText) {
+      const view = storageView;
+      const writer = held.find(lock => lock.name === KEY);
+      if (!view || !held.some(lock => lock.name === view.name && lock.clientId === writer?.clientId) ||
+          hasNewerStorageView(held, view.name) || localStorage.getItem(KEY) !== storedText) {
         setStorageProblem('conflict');
         return false;
       }
-      const draft = change(clone(state));
+      // Checked-only actions preserve even unmigrated fields in legacy records.
+      const original = preserveStoredFields && storedText !== null ? JSON.parse(storedText) : clone(state);
+      const draft = change(original);
       if (draft === null) return false;
       const nextText = JSON.stringify(draft);
+      const nextState = preserveStoredFields ? migrate(draft) : draft;
+      const changed = nextText !== storedText;
       localStorage.setItem(KEY, nextText);
       storedText = nextText;
-      state = draft;
-      setStorageProblem('');
+      state = nextState;
+      reviewUndo = null;
+      try {
+        if (changed) {
+          await holdStorageView(await storageViewName(nextText));
+          view.release();
+          // Only passive snapshot locks are revoked. The dispatch write lock remains held.
+          await navigator.locks.request(view.name, {steal: true}, () => {});
+        }
+        setStorageProblem('');
+      } catch {
+        releaseStorageView();
+        setStorageProblem('unsupported');
+      }
       return true;
     });
   } catch {
@@ -318,8 +404,13 @@ window.addEventListener('storage', event => {
   if (event.key !== KEY && event.key !== null) return;
   if (storedText === undefined) return;
   try {
-    if (event.storageArea === localStorage && localStorage.getItem(KEY) !== storedText) {
+    if (event.storageArea !== localStorage) return;
+    if (localStorage.getItem(KEY) !== storedText) {
       setStorageProblem('conflict');
+    } else if (reviewUndo && event.newValue !== storedText) {
+      // An intervening write still invalidates undo if storage returns to the same value.
+      reviewUndo = null;
+      renderReviewControls();
     }
   } catch {
     if (canWrite()) setStorageProblem('failure');
@@ -380,6 +471,7 @@ async function changeRecord(date, update, {todayOnly = false, existingOnly = fal
 
 function clearDrafts() {
   if ($('editor').open) $('editor').close();
+  if ($('reviewDialog').open) $('reviewDialog').close();
   editing = null;
   clearImportPreview();
   $('source').value = '';
@@ -446,6 +538,8 @@ let previewDate = '';
 const collapsedUnits = new Set();
 const checkedDates = new Set();
 let deleteRequest = null;
+let reviewRequest = null;
+let reviewUndo = null;
 
 function savePreferences() {
   try {
@@ -659,6 +753,91 @@ function selectFilter(value) {
   renderList();
 }
 
+function renderReviewControls() {
+  $('startReview').disabled = !canWrite() || !recordRows(state, selectedDate)?.some(car => car.checked);
+  $('reviewUndo').hidden = !reviewUndo;
+  if (reviewUndo) {
+    const {date, scope, ids} = reviewUndo;
+    $('reviewUndoInfo').textContent = `${date}・${scope}・已取消 ${ids.size} 輛勾選`;
+  }
+}
+
+function reviewSelection() {
+  const {date, units} = reviewRequest;
+  const unit = units[$('reviewUnit').value];
+  const scope = unit === undefined ? '全部排組' : unit || '（未填排組）';
+  const checked = recordRows(state, date).filter(car => car.checked && (unit === undefined || car.unit === unit));
+  return {date, scope, ids: new Set(checked.map(car => car.id))};
+}
+
+function showReviewCount() {
+  const {ids} = reviewSelection();
+  $('reviewCount').textContent = ids.size ? `將取消 ${ids.size} 輛勾選。` : '此範圍沒有已勾選的車輛。';
+  $('confirmReview').disabled = !ids.size;
+}
+
+function requestReview() {
+  const dialog = $('reviewDialog');
+  if (writing || dialog.open || !canWrite() || guardDay()) return;
+  const rows = recordRows(state, selectedDate);
+  if (!rows?.some(car => car.checked)) return;
+  const units = groups(rows);
+  reviewRequest = {date: selectedDate, units};
+  $('reviewDate').textContent = `作業日期 ${selectedDate}`;
+  const select = $('reviewUnit');
+  select.replaceChildren(new Option('全部排組', ''), ...units.map((unit, index) => new Option(unit || '（未填排組）', index)));
+  select.disabled = false;
+  showReviewCount();
+  dialog.showModal();
+}
+
+function setReviewChecks(draft, {date, ids}, checked) {
+  const matching = recordRows(draft, date)?.filter(car => ids.has(car.id));
+  if (matching?.length !== ids.size || matching.some(car => car.checked === checked)) return null;
+  for (const car of matching) car.checked = checked;
+  return draft;
+}
+
+async function confirmReview() {
+  const dialog = $('reviewDialog');
+  const request = reviewRequest;
+  if (!dialog.open || !request || writing || guardDay()) return;
+  const selection = reviewSelection();
+  if (!selection.ids.size) return;
+  $('reviewUnit').disabled = true;
+  $('confirmReview').disabled = true;
+  let dayChanged = false;
+  const saved = await commitChange(draft => {
+    if (!dialog.open || reviewRequest !== request) return null;
+    if (followingToday && selection.date !== dateNow()) {
+      dayChanged = true;
+      return null;
+    }
+    return setReviewChecks(draft, selection, false);
+  }, {preserveStoredFields: true});
+  if (dialog.open && reviewRequest === request) dialog.close();
+  if (saved) {
+    if (canWrite()) reviewUndo = selection;
+    render();
+    $('undoReview').focus();
+  } else if (dayChanged) {
+    refreshDate();
+    toast('日期已跨日，請確認作業日期後再操作。');
+  }
+}
+
+async function undoReview() {
+  const receipt = reviewUndo;
+  if (!receipt) return;
+  const saved = await commitChange(draft => reviewUndo === receipt ? setReviewChecks(draft, receipt, true) : null,
+    {preserveStoredFields: true});
+  if (saved) {
+    render();
+    toast(`已恢復 ${receipt.date}・${receipt.scope} 的 ${receipt.ids.size} 輛勾選`);
+    $('startReview').focus();
+  }
+}
+
 function canDeleteDates(data, dates, today) {
   return dates.length > 0 && dates.every(date => date !== today && recordRows(data, date) !== undefined);
 }
@@ -792,6 +971,13 @@ function bindInterface() {
   $('confirmDeleteDates').onclick = confirmDateDeletion;
   $('deleteDatesDialog').onclose = () => {
     if (!$('deleteDatesDialog').open) deleteRequest = null;
+  };
+  $('startReview').onclick = requestReview;
+  $('reviewUnit').onchange = showReviewCount;
+  $('confirmReview').onclick = confirmReview;
+  $('undoReview').onclick = undoReview;
+  $('reviewDialog').onclose = () => {
+    if (!$('reviewDialog').open) reviewRequest = null;
   };
   const viewport = window.visualViewport;
   if (viewport) {
@@ -1047,22 +1233,46 @@ function report(date, rows, pending = false) {
     })
   ].join('\n');
 }
-async function copyText(text){try{await navigator.clipboard.writeText(text);toast('已複製')}catch(e){const t=$('copyFallback');t.hidden=false;t.value=text;t.focus();t.select();try{if(document.execCommand('copy')){toast('已複製');return}}catch(e){}toast('請長按文字自行複製')}}function download(name,text,mime){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([text],{type:mime}));a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
+async function copyText(text) {
+  const fallback = $('copyFallback');
+  try {
+    await navigator.clipboard.writeText(text);
+    fallback.hidden = true;
+    toast('已複製');
+  } catch {
+    fallback.hidden = false;
+    fallback.value = text;
+    fallback.focus();
+    fallback.select();
+    try {
+      if (document.execCommand('copy')) {
+        toast('已複製');
+        return;
+      }
+    } catch {
+      // The selected text is still available for manual copying.
+    }
+    toast('請長按文字自行複製');
+  }
+}
+function download(name,text,mime){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([text],{type:mime}));a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 
 function selectedReport(pending = false) {
   const saved = recordRows(state, selectedDate);
-  const rows = saved ?? activeRows();
-  const text = (saved ? '' : '尚未建立紀錄（固定編組預覽）\n') +
-    report(selectedDate, rows, pending);
-  return pending ? text : encodeRosterReport(text, rows);
+  return (saved ? '' : '尚未建立紀錄（固定編組預覽）\n') + report(selectedDate, saved ?? activeRows(), pending);
 }
 
 $('copy').onclick = () => { if (!guardDay() && storedText !== undefined && storageProblem !== 'recovery') copyText(selectedReport()); };
 $('copyPending').onclick = () => { if (!guardDay() && storedText !== undefined && storageProblem !== 'recovery') copyText(selectedReport(true)); };
-$('export').onclick = () => {
+function exportReport(full = false) {
   if (guardDay() || storedText === undefined || storageProblem === 'recovery') return;
-  download('派車-' + selectedDate + '.txt', '\ufeff' + selectedReport(), 'text/plain;charset=utf-8');
-};
+  const text = selectedReport();
+  const content = full ? encodeRosterReport(text, activeRows()) : text;
+  const name = full ? '派車完整資料' : '派車';
+  download(`${name}-${selectedDate}.txt`, '\ufeff' + content, 'text/plain;charset=utf-8');
+}
+$('export').onclick = () => exportReport();
+$('exportFull').onclick = () => exportReport(true);
 $('backup').onclick = () => {
   if (storedText === undefined || storageProblem === 'recovery') return;
   download('派車備份-' + selectedDate + '.json', JSON.stringify(state, null, 2), 'application/json');
@@ -1140,11 +1350,12 @@ applyDisplay();
 bindInterface();
 render();
 refreshDate();
+const storageViewReady = openStorageView();
 
 // Update only static application assets; records are not transmitted.
 let reg=null, updating=false, waitingWorker=null;
 const versionMsg=s=>{$('versionStatus').textContent=s};
-function safeToUpdate(){return !writing&&!$('editor').open&&!$('deleteDatesDialog').open&&!pendingImport&&!$('source').value.trim()&&!document.hidden;}
+function safeToUpdate(){return !writing&&!document.querySelector('dialog[open]')&&!pendingImport&&!$('source').value.trim()&&!document.hidden;}
 let reloadPending = false;
 function applyWaiting() {
   if (!safeToUpdate()) return;
@@ -1160,7 +1371,7 @@ function applyWaiting() {
 function offerWorker(w){if(!w)return;waitingWorker=w;versionMsg('新版本已下載，編輯完成後自動更新。');applyWaiting();}
 async function checkVersion(manual=false){if(!reg){if(manual)versionMsg('自動更新需使用 HTTPS 網站及支援 Service Worker 的瀏覽器。');return;}try{await reg.update();if(reg.waiting&&navigator.serviceWorker.controller)offerWorker(reg.waiting);else if(manual&&!updating)versionMsg('已檢查更新；如有新版將自動套用。');}catch(e){if(manual)versionMsg('目前無法連線檢查，仍可使用本機資料。');}}
 $('checkVersion').onclick=()=>checkVersion(true);
-if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V9.5｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V9.5｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V9.5｜目前環境不支援自動更新');
+if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V9.6｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V9.6｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V9.6｜目前環境不支援自動更新');
 
 window.addEventListener('focus', () => {
   refreshDate();

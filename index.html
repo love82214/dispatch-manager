@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#153c33"><meta name="apple-mobile-web-app-capable" content="yes"><title>每日派車管理 V9.5</title><link rel="stylesheet" href="./ui.css"></head>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#153c33"><meta name="apple-mobile-web-app-capable" content="yes"><title>每日派車管理 V9.6</title><link rel="stylesheet" href="./ui.css"></head>
 <body>
 <main>
   <aside id="storageBanner" class="storage-banner" aria-label="本機資料警告" hidden>
@@ -9,7 +9,7 @@
       <button id="recoverStorage" type="button" hidden>匯入備份</button>
     </div>
   </aside>
-  <header class="masthead"><div class="row between"><h1>每日派車</h1><span class="edition">個人版 <strong>V9.5</strong></span></div></header>
+  <header class="masthead"><div class="row between"><h1>每日派車</h1><span class="edition">個人版 <strong>V9.6</strong></span></div></header>
   <section class="date-panel" aria-label="作業日期">
     <div class="row between"><strong id="date"></strong><span id="dateHint" class="badge"></span></div>
     <div class="date-controls">
@@ -37,7 +37,11 @@
 
   <div id="dispatch" data-page hidden>
     <section class="panel">
-      <div class="row between"><h2>派車清單</h2><button id="newCar" class="primary" type="button">＋ 新增車輛</button></div>
+      <div class="row between">
+        <h2>派車清單</h2>
+        <div class="row"><button id="startReview" type="button" disabled>重新核對派車</button><button id="newCar" class="primary" type="button">＋ 新增車輛</button></div>
+      </div>
+      <div id="reviewUndo" class="row between" hidden><p id="reviewUndoInfo" class="notice" role="status"></p><button id="undoReview" type="button">撤銷清除</button></div>
       <div class="field-grid"><label>搜尋<input id="search" type="search" placeholder="車號、人員、任務或狀態"></label><label>排組<select id="unit"></select></label></div>
       <div class="filters" id="filters" aria-label="派車篩選">
         <button type="button" data-filter="all" aria-pressed="true">全部</button>
@@ -50,7 +54,7 @@
     <details class="panel" id="importPanel">
       <summary>匯入名單</summary>
       <label for="source">貼上名單</label>
-      <p class="notice muted">自訂名稱可寫成「排組：名稱」。重新匯入附有原始欄位的文字名單時，請貼上含原始欄位的全文。</p>
+      <p class="notice muted">自訂名稱可寫成「排組：名稱」。普通文字請核對辨識結果。要保留特殊規則等原始欄位，請貼上「單日完整資料」全文。</p>
       <textarea id="source" placeholder="保&#10;軍1-00000 範例車長、範例駕駛&#10;其他：&#10;軍2-00000 不派&#10;空車：&#10;軍D-00000"></textarea>
       <label for="importMode">套用方式</label>
       <select id="importMode">
@@ -90,12 +94,17 @@
       </div>
       <div id="historyList" class="stack"></div><pre id="historyText" hidden></pre>
     </section>
-    <section class="panel"><h2>所選日期結果</h2><div class="row"><button id="copy" class="primary" type="button">複製結果</button><button id="copyPending" type="button">複製未派名單</button><button id="export" type="button">匯出文字</button></div><textarea id="copyFallback" aria-label="可複製的結果" readonly hidden></textarea></section>
+    <section class="panel">
+      <h2>所選日期結果</h2>
+      <div class="row"><button id="copy" class="primary" type="button">複製派車結果</button><button id="copyPending" type="button">複製未確認名單</button><button id="export" type="button">匯出文字</button></div>
+      <textarea id="copyFallback" aria-label="可複製的結果" readonly hidden></textarea>
+      <div class="row"><button id="exportFull" type="button" aria-describedby="exportFullHint">匯出單日完整資料</button><p id="exportFullHint" class="notice">供重新匯入，含特殊規則及原始欄位。</p></div>
+    </section>
   </div>
 
   <div id="settings" data-page hidden>
-    <section class="panel"><div class="row between"><h2>程式更新</h2><strong>V9.5</strong></div><p id="versionStatus" class="notice" aria-live="polite">V9.5</p><button id="checkVersion" type="button">檢查程式更新</button>
-      <details class="changelog"><summary>版本更新紀錄</summary><p><strong>V9.5</strong> 精簡紀錄預覽、文字匯出與複製分享的派車摘要。</p><p><strong>V9.4</strong> 正式支援「其他」與自訂排組。完整文字名單可無損重新匯入。</p><p><strong>V9.3</strong> 日期切換與跨日改為預覽，實際異動才建立紀錄。新增單日及批次刪除。</p><p><strong>V9.2</strong> 手機介面、分頁、統計圖表與顯示設定。</p><p><strong>V9.1</strong> 修正更新按鈕、驗證自動更新。</p></details>
+    <section class="panel"><div class="row between"><h2>程式更新</h2><strong>V9.6</strong></div><p id="versionStatus" class="notice" aria-live="polite">V9.6</p><button id="checkVersion" type="button">檢查程式更新</button>
+      <details class="changelog"><summary>版本更新紀錄</summary><p><strong>V9.6</strong> 新增全部或分排組重新核對與撤銷，將一般文字和單日完整資料分開匯出。</p><p><strong>V9.5</strong> 精簡紀錄預覽、文字匯出與複製分享的派車摘要。</p><p><strong>V9.4</strong> 正式支援「其他」與自訂排組。完整文字名單可無損重新匯入。</p><p><strong>V9.3</strong> 日期切換與跨日改為預覽，實際異動才建立紀錄。新增單日及批次刪除。</p><p><strong>V9.2</strong> 手機介面、分頁、統計圖表與顯示設定。</p><p><strong>V9.1</strong> 修正更新按鈕、驗證自動更新。</p></details>
     </section>
     <section class="panel"><h2>顯示</h2><div class="field-grid"><label>顯示模式<select id="theme"><option value="system">跟隨系統</option><option value="light">淺色</option><option value="dark">深色</option></select></label><label>字體大小<select id="fontSize"><option value="normal">一般</option><option value="large">大字體</option></select></label></div></section>
     <section class="panel"><h2>本機資料</h2><p id="storage" class="notice muted"></p><div class="row"><button id="backup" type="button">下載完整備份</button><button id="restore" type="button">匯入備份</button><input id="backupFile" type="file" accept=".json,application/json" hidden><button id="reset" class="danger" type="button">重置所選日期</button></div></section>
@@ -108,7 +117,16 @@
   <button type="button" data-view="records"><span aria-hidden="true">◷</span>紀錄</button>
   <button type="button" data-view="settings"><span aria-hidden="true">⚙︎</span>設定</button>
 </nav>
-<dialog id="deleteDatesDialog" aria-labelledby="deleteDatesTitle" aria-describedby="deleteDatesStep">
+<dialog id="reviewDialog" class="compact-dialog" aria-labelledby="reviewTitle" aria-describedby="reviewDate reviewCount">
+  <form method="dialog" class="stack">
+    <h2 id="reviewTitle">重新核對派車</h2>
+    <p id="reviewDate"></p>
+    <label for="reviewUnit">清除範圍<select id="reviewUnit"></select></label>
+    <p id="reviewCount" role="status"></p>
+    <div class="row between"><button id="cancelReview" type="submit" autofocus>取消</button><button id="confirmReview" class="primary" type="button">確認清除勾選</button></div>
+  </form>
+</dialog>
+<dialog id="deleteDatesDialog" class="compact-dialog" aria-labelledby="deleteDatesTitle" aria-describedby="deleteDatesStep">
   <h2 id="deleteDatesTitle">刪除日期紀錄</h2>
   <p id="deleteDatesStep" aria-live="polite"></p>
   <ul id="deleteDatesList" tabindex="0" aria-label="將刪除的日期"></ul>

@@ -6,7 +6,9 @@
 
 在「派車」貼上名單並先辨識預覽。可使用正式排組「其他」，自訂名稱可寫成「排組：名稱」。預覽會列出各組車數與待確認項目。
 
-重新匯入「匯出文字」或「複製結果」產生的完整名單時，請連同末尾的原始欄位一起貼上。舊版文字仍可辨識，欄位分界不清時請依預覽核對。只更新選定日期時，選擇「只更換選定日期名單」。
+「複製派車結果」和「匯出文字」提供易讀的名單，貼回程式後可核對辨識預覽。要保留特殊規則等原始欄位，請在「紀錄」使用「匯出單日完整資料」，並將檔案全文貼上。舊版完整名單也可匯入。只更新選定日期時，選擇「只更換選定日期名單」。所有日期的備份與還原由「設定」管理。
+
+在「派車」使用「重新核對派車」，確認日期、清除範圍及勾選數量後，可一次取消勾選。畫面會提供撤銷，直到本機派車資料再次變更或頁面重新載入。
 
 ## 測試
 
@@ -20,8 +22,8 @@ python -m pip install -r tests/requirements.txt
 python -m playwright install chromium webkit
 python -m tests.static_checks --base origin/main
 python -m unittest tests.test_release -v
-UPGRADE_BASE_REF=origin/main BROWSER=chromium python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster -v
-UPGRADE_BASE_REF=origin/main BROWSER=webkit python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster -v
+UPGRADE_BASE_REF=origin/main BROWSER=chromium python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster tests.test_review -v
+UPGRADE_BASE_REF=origin/main BROWSER=webkit python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster tests.test_review -v
 ```
 
 Linux 缺少瀏覽器系統套件時，依 Playwright 指示安裝依賴。若環境已有相容的 Chromium，可為 Chromium 命令設定 `CHROMIUM_EXECUTABLE`。WebKit 檢查需使用 Playwright 提供的瀏覽器。測試啟動暫時的本機網站，使用虛構資料、隔離瀏覽器與前版標籤，涵蓋手機尺寸、資料安全、跨日、舊版升級、離線及不支援 Web Locks 的行為。WebKit 測試不等同實體 iPhone 驗收。
