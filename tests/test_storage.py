@@ -120,6 +120,7 @@ class StorageSafety(BrowserCase):
             warn(page, '無法安全處理多分頁寫入')
             navigate(page, 'dispatch')
             expect(page.locator('#list')).to_contain_text('虛構車長')
+            expect(page.locator('#startReview')).to_be_disabled()
             page.locator('[data-edit]').click()
             expect(page.locator('#editor')).to_be_hidden()
             page.locator('#nextDate').click()

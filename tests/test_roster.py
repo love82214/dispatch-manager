@@ -91,8 +91,8 @@ class RosterRegression(BrowserCase):
         baseline = json.dumps(original, ensure_ascii=False)
         with self.app(seed=baseline) as (page, _):
             navigate(page, 'records')
-            name, exported = get_download(page, '#export')
-            self.assertEqual(name, f'派車-{TODAY}.txt')
+            name, exported = get_download(page, '#exportFull')
+            self.assertEqual(name, f'派車完整資料-{TODAY}.txt')
             report_text = exported.decode('utf-8')
             self.assertIn('【原始欄位・供重新匯入】', report_text)
             self.assertIn('其他｜輕戰 1、悍馬 1、軍B 1', report_text)
@@ -120,7 +120,7 @@ class RosterRegression(BrowserCase):
             assert_stats(page, len(rows))
             expect(page.locator('#taskStats .chart-row').filter(has_text='虛構其他任務').locator('b')).to_have_text('2 輛')
             navigate(page, 'records')
-            _, second = get_download(page, '#export')
+            _, second = get_download(page, '#exportFull')
             original_report = report_text.split('【原始欄位・供重新匯入】', 1)[0]
             reimported_report = second.decode('utf-8').split('【原始欄位・供重新匯入】', 1)[0]
             self.assertEqual(reimported_report, original_report.replace(TODAY, TOMORROW, 1))
@@ -142,7 +142,7 @@ class RosterRegression(BrowserCase):
             report = text.decode('utf-8')
             malformed = report.replace('衛｜輕戰 1', '衛｜輕戰 2', 1)
             show_import(page, malformed)
-            expect(page.locator('#importWarning')).to_contain_text('舊報表「衛」列出 2 輛，辨識到 1 輛')
+            expect(page.locator('#importWarning')).to_contain_text('報表「衛」列出 2 輛，辨識到 1 輛')
             expect(page.locator('#apply')).to_be_disabled()
             self.assertEqual(stored_text(page), FIXTURE_TEXT)
             show_import(page, report)
@@ -166,7 +166,7 @@ class RosterRegression(BrowserCase):
     def test_edited_or_incomplete_complete_report_is_not_applied(self):
         with self.app(seed=FIXTURE_TEXT) as (page, _):
             navigate(page, 'records')
-            _, exported = get_download(page, '#export')
+            _, exported = get_download(page, '#exportFull')
             full = exported.decode('utf-8-sig')
             for invalid in (
                 full.replace('虛構測試組｜', '其他｜', 1),
@@ -178,6 +178,20 @@ class RosterRegression(BrowserCase):
                     expect(page.locator('#importWarning')).to_contain_text('無法套用')
                     expect(page.locator('#apply')).to_be_disabled()
                     self.assertEqual(stored_text(page), FIXTURE_TEXT)
+
+    def test_imports_v95_complete_export_with_original_fields(self):
+        row = vehicle('軍2-00000', '其他', checked=True, status='待命', task='虛構任務\n第二行',
+                      note='虛構備註', rule={'mon': '虛構週一', 'week': '虛構平日'})
+        with runtime_at('v9.5') as previous:
+            with self.app(seed=json.dumps(dict(FIXTURE, rows=[row])), previous=previous) as (page, _):
+                navigate(page, 'records')
+                _, text = get_download(page, '#export')
+        with self.app(seed=FIXTURE_TEXT) as (page, _):
+            show_import(page, text.decode('utf-8-sig'))
+            expect(page.locator('#parseResult')).to_contain_text('其他：1 輛')
+            expect(page.locator('#importWarning')).to_be_hidden()
+            apply_import(page)
+            self.assertEqual(persisted(page), dict(FIXTURE, rows=[row]))
 
     def test_add_and_edit_menu_offer_other_before_empty_unit(self):
         with self.app(seed=FIXTURE_TEXT) as (page, _):
@@ -237,25 +251,71 @@ class ReportSummary(BrowserCase):
                 self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
 
                 if width == 320:
-                    _, exported = get_download(page, '#export')
-                    full_text = exported.decode('utf-8-sig')
-                    printable, marker, _ = full_text.partition('\n\n【原始欄位・供重新匯入】\n')
-                    self.assertTrue(marker)
-                    self.assertEqual(printable.replace('\n【派車管理完整名單 v1】', '', 1), body)
+                    ordinary = get_download(page, '#export')
+                    self.assertEqual(ordinary[1].decode('utf-8-sig'), body)
+                    navigate(page, 'overview')
+                    self.assertEqual(get_download(page, '[data-quick="export"]'), ordinary)
+                    navigate(page, 'records')
 
                     page.locator('#copy').click()
                     expect(page.locator('#toast')).to_have_text('已複製')
-                    self.assertEqual(page.evaluate('window.fixtureClipboardText'), full_text)
+                    self.assertEqual(page.evaluate('window.fixtureClipboardText'), body)
+                    self.assertNotRegex(body, r'【派車管理完整名單 v1】|【原始欄位・供重新匯入】|(?m:^[0-9a-f]{8}$)|"checked":')
 
                     page.evaluate('window.fixtureRejectClipboard = true')
-                    page.locator('#copyPending').click()
+                    page.locator('#copy').click()
                     fallback = page.locator('#copyFallback')
                     expect(fallback).to_be_visible()
+                    expect(fallback).to_have_value(body)
+                    page.locator('#copyPending').click()
+                    expect(fallback).not_to_have_value(body)
                     pending = fallback.input_value()
                     self.assertEqual(pending.split('\n\n', 1)[0].splitlines(), expected)
+                    self.assertIn('☐ 軍T-00000', pending)
                     self.assertNotIn('軍T-00027', pending)
+                    page.evaluate('window.fixtureRejectClipboard = false')
+                    page.locator('#copyPending').click()
+                    expect(page.locator('#toast')).to_have_text('已複製')
+                    self.assertEqual(page.evaluate('window.fixtureClipboardText'), pending)
 
                 self.assertEqual(stored_text(page), seed)
+
+    def test_plain_copy_can_be_reimported_with_visible_fields_and_preview_warnings(self):
+        rows = [
+            vehicle('軍1-00000', '其他', checked=True, task='虛構補給任務', note='虛構備註\n虛構第二行',
+                    rule={'mon': '虛構週一', 'week': '虛構平日'}),
+            vehicle('軍2-00000', '其他', checked=True, status='不派', driver=''),
+            vehicle('軍3-00000', '虛構｜勤務中心', status='另有任務', note='虛構交接'),
+            vehicle('軍8-00000', '虛構｜勤務中心', status='正常派車', task=''),
+            vehicle('軍X-00000', '空車', status='空車', captain='', driver='', task=''),
+        ]
+        original = dict(FIXTURE, rows=rows)
+        with self.app(seed=json.dumps(original), init=CAPTURE_CLIPBOARD) as (page, _):
+            navigate(page, 'records')
+            page.locator('#copy').click()
+            expect(page.locator('#toast')).to_have_text('已複製')
+            copied = page.evaluate('window.fixtureClipboardText')
+            self.assertIn('其他｜輕戰 1、悍馬 1', copied)
+            self.assertIn('任務 虛構補給任務：1輛', copied)
+            self.assertIn('☑ 軍2-00000', copied)
+            self.assertIn('☐ 軍8-00000', copied)
+
+            page.locator('#nextDate').click()
+            show_import(page, copied.replace('（另有任務）', '（虛構未知狀態）', 1))
+            expect(page.locator('#importWarning')).to_contain_text('無法辨識欄位「虛構未知狀態」')
+            self.assertEqual(persisted(page), original)
+
+            show_import(page, copied.replace('其他｜輕戰 1、悍馬 1\n',
+                                             '其他｜輕戰 1、悍馬 1、軍9 1\n☑ 軍9-00000 虛構排除項\n'))
+            expect(page.locator('#parseResult')).to_contain_text('辨識 5 輛｜排除軍9 1 輛')
+            expect(page.locator('#parseResult')).to_contain_text('虛構｜勤務中心：2 輛')
+            expect(page.locator('#importWarning')).to_be_hidden()
+            apply_import(page)
+            saved = persisted(page)
+            imported = saved['history'].pop(TOMORROW)
+            self.assertEqual(saved, original)
+            visible_fields = [{key: value for key, value in row.items() if key != 'rule'} for row in rows]
+            self.assertEqual(sorted(imported, key=lambda row: row['id']), sorted(visible_fields, key=lambda row: row['id']))
 
     def test_fixed_zeros_and_ordered_nonzero_details_keep_chart_counts(self):
         statuses = ['正常派車', '臨時不派', '另有任務', '待命', '故障維修', '空車']

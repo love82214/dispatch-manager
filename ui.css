@@ -138,6 +138,7 @@ tfoot { font-weight: 700; }
 .history-date { text-align: start; }
 .history-actions { justify-content: flex-end; }
 .history-actions label { display: inline-flex; align-items: center; gap: .25rem; min-height: 44px; margin-inline-end: auto; }
+#reviewUndoInfo, #toast { overflow-wrap: anywhere; }
 .changelog p { font-size: .9rem; color: var(--muted); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .bottom-nav {
@@ -171,7 +172,7 @@ dialog {
   color: var(--text);
 }
 dialog::backdrop { background: #0b1b14a0; }
-#deleteDatesDialog {
+.compact-dialog {
   inset: 0;
   width: min(calc(100% - 1.5rem), 36rem);
   margin: auto;
