@@ -225,3 +225,8 @@ legend { padding-inline: .2rem; font-weight: 650; }
 .report-preview { border-top: 1px solid var(--line); padding-top: .6rem; }
 .update-notes { margin-block: .5rem; padding-inline-start: 1.25rem; font-size: .9rem; }
 #importStatuses { margin-block-start: .55rem; }
+#importPanel fieldset > * + *, .roster-diff > * + * { margin-block-start: .5rem; }
+#importWarningList, .roster-diff ul { margin-block: .35rem; }
+#importIssueJump label { flex: 1 1 11rem; }
+#importVehicleList > div, .roster-diff { overflow-wrap: anywhere; }
+#importVehicleList > div:focus { outline: 2px solid var(--accent); outline-offset: 2px; }

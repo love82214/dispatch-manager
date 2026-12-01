@@ -99,7 +99,7 @@ class DateHistory(BrowserCase):
             self.assertEqual(persisted(page)['base'], FIXTURE['base'])
 
             open_date(page, '2024-03-03')
-            page.locator('#importPanel summary').click()
+            page.locator('#importPanel > summary').click()
             page.locator('#source').fill(ROSTER)
             page.locator('#parse').click()
             expect(page.locator('#parseResult')).to_contain_text('辨識 5 輛')

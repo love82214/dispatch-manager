@@ -34,6 +34,8 @@ class BrowserRegression(BrowserCase):
                 page.locator('#reportSettings summary').click()
                 page.locator('#vehicleSettings summary').click()
                 page.locator('#taskSettings summary').click()
+                page.locator('#fixedSettings summary').click()
+                expect(page.locator('#fixedCount')).to_contain_text('固定名單')
                 expect(page.locator('#taskEntries')).to_contain_text('消防編組')
                 expect(page.locator('#formatPreview')).to_contain_text('派車確認表')
                 self.assertTrue(page.locator('#checkVersion').evaluate("""button => {
@@ -69,7 +71,7 @@ class BrowserRegression(BrowserCase):
         with self.app() as (page, _):
             page.locator('[data-quick="import"]').click()
             page.locator('#source').fill(ROSTER)
-            page.locator('#importMode').select_option('replace')
+            page.locator('#importMode').select_option('today')
             page.locator('#parse').click()
             expect(page.locator('#parseResult')).to_contain_text('辨識 5 輛')
             page.locator('#importCheckPolicy').select_option('keep')
@@ -218,8 +220,8 @@ class BrowserRegression(BrowserCase):
                 expect(page.locator('html')).to_have_css('font-size', '19px')
                 expect(page.locator('#updateAnnouncement')).to_be_visible()
                 expect(page.locator('#announcementTitle')).to_have_text(page.locator('.changelog p').first.text_content())
-                if VERSION == '10.1':
-                    expect(page.locator('#announcementNotes li')).to_have_count(7)
+                if VERSION == '10.2':
+                    expect(page.locator('#announcementNotes li')).to_have_count(4)
                 page.locator('#openUpdateCenter').click()
                 expect(page.locator('.changelog')).to_have_attribute('open', '')
                 expect(page.locator('#updateUnread')).to_be_hidden()
