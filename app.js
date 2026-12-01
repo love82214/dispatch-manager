@@ -17,6 +17,10 @@ const ROW_PREFIX = /^(?:☑|☐|✅|\[\s*x?\s*\])?\s*$/i;
 const GROUP_STATISTICS = /^(.*)[｜|]\s*(車種統計(?:[:：].*)?|[^｜|、，,\s]+\s+[0-9０-９]+(?:\s*[、，,]\s*[^｜|、，,\s]+\s+[0-9０-９]+)*)$/u;
 const REPORT_TITLE = /^\d{4}-\d{2}-\d{2}\s+派車確認表$/;
 const REPORT_CREW = '左車長、右駕駛';
+const REPORT_CREW_LINE = /^左\s*車長\s*[、，,]\s*右\s*駕駛$/;
+const REPORT_SUMMARY_PREFIX = /[｜|]\s*[☑☐]\s*$/u;
+const REPORT_ROW_START = /^[☑☐]\s*軍/u;
+const REPORT_PENDING_SCOPE = '統計範圍：正常派車且未確認的車輛';
 const REPORT_STATUS = new RegExp(`^(?:${STATUS.join('|')})\\s*[:：]\\s*\\d+\\s*輛$`);
 const MARKED_STATUS = new RegExp(`[（(【\\[]\\s*(${STATUS.join('|')})\\s*[）)】\\]]`, 'g');
 const PLAIN_STATUS = new RegExp(`(?:^|\\s)(${STATUS.join('|')})(?=\\s|$)`);
@@ -66,8 +70,8 @@ function readRosterReport(text) {
 }
 
 function isReportPreamble(line, fromReport) {
-  return REPORT_TITLE.test(line) ||
-    /^(?:尚未建立紀錄[（(]固定編組預覽[）)]|左\s*車長\s*[、，,]\s*右\s*駕駛)$/.test(line) ||
+  return REPORT_TITLE.test(line) || REPORT_CREW_LINE.test(line) || line === REPORT_PENDING_SCOPE ||
+    /^尚未建立紀錄[（(]固定編組預覽[）)]$/.test(line) ||
     /^(?:日期(?:[:：\s]|$)|派車確認表?$|北測派車(?:\s|$)|(?:列管|應派)\s*\d+\s*(?:台|輛))/.test(line) ||
     (fromReport && (REPORT_STATUS.test(line) || /^任務\s+.*[:：]\s*\d+\s*輛$/.test(line)));
 }
@@ -143,9 +147,18 @@ function parsePlainRoster(text) {
   const reportedCounts = new Map();
   const ignoredByUnit = new Map();
   const lines = text.split('\n');
-  const fromReport = lines.slice(0, 3).some(line => REPORT_TITLE.test(line.trim()));
-  const preambleEnd = fromReport ? lines.findIndex((line, index) =>
-    line.trim() === REPORT_CREW && !lines[index + 1]?.trim()) : -1;
+  const crewLine = lines.findIndex(line => REPORT_CREW_LINE.test(line.trim()));
+  const summaryLines = crewLine === -1 ? lines : lines.slice(0, crewLine);
+  const hasSummaryRows = summaryLines.some(line => {
+    const vehicle = line.match(VEHICLE_ID);
+    return vehicle && REPORT_SUMMARY_PREFIX.test(line.slice(0, vehicle.index));
+  });
+  if (hasSummaryRows && (crewLine === -1 || summaryLines.some(line => REPORT_ROW_START.test(line.trim())))) {
+    return {rows, ignored, blocked: true, issues: ['找不到有效的「左車長、右駕駛」分隔列。請貼上含完整排組名單的報表。']};
+  }
+  const fromReport = hasSummaryRows || lines.slice(0, 3).some(line => REPORT_TITLE.test(line.trim()));
+  // Summary vehicles can repeat. The roster starts after the crew heading.
+  const preambleEnd = fromReport ? crewLine : -1;
   let unit = UNCONFIRMED_UNIT;
   let blocked = false;
 
@@ -184,7 +197,7 @@ function parsePlainRoster(text) {
       const details = [rest];
       while (index + 1 < lines.length) {
         const next = lines[index + 1].trim();
-        if (/^[☑☐]\s*軍/u.test(next) || GROUP_STATISTICS.test(next)) break;
+        if (REPORT_ROW_START.test(next) || GROUP_STATISTICS.test(next)) break;
         details.push(lines[++index]);
       }
       rest = details.join('\n').trimEnd();
@@ -469,14 +482,19 @@ async function changeRecord(date, update, {todayOnly = false, existingOnly = fal
   return saved;
 }
 
+function clearCopyFallback() {
+  const fallback = $('copyFallback');
+  fallback.hidden = true;
+  fallback.value = '';
+}
+
 function clearDrafts() {
   if ($('editor').open) $('editor').close();
   if ($('reviewDialog').open) $('reviewDialog').close();
   editing = null;
   clearImportPreview();
   $('source').value = '';
-  $('copyFallback').hidden = true;
-  $('copyFallback').value = '';
+  clearCopyFallback();
   previewDate = '';
 }
 
@@ -521,7 +539,7 @@ let filter='all',pendingImport=null,editing=null,toastTimer;
 function toast(s){if($('editor').open){$('editorMessage').textContent=s;return}$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$('toast').hidden=true},3200)}function normal(c){return c.status==='正常派車'}function type(c){const k=c.id.match(/^軍([A-Z0-9]+)-/)[1];return TYPES[k]||'軍'+k}function groups(rows){return [...new Set(rows.map(c=>c.unit))].sort((a,b)=>(ORDER.includes(a)?ORDER.indexOf(a):99)-(ORDER.includes(b)?ORDER.indexOf(b):99))}function selectedRows(rows){const mode=$('statMode').value;return rows.filter(c=>mode==='all'||mode==='normal'&&normal(c)||mode==='done'&&normal(c)&&c.checked||mode==='pending'&&normal(c)&&!c.checked||mode==='other'&&c.status==='另有任務')}
 const TYPES_IN_ORDER = ['輕戰', '悍馬', '中戰', '野救'];
 const UI_KEY = 'dispatch-mobile-v92-ui';
-const settingsDefaults = {theme: 'system', fontSize: 'normal', pinnedDate: null};
+const settingsDefaults = {theme: 'system', fontSize: 'normal', reportDetails: 'vehicles', pinnedDate: null};
 let preferences = {...settingsDefaults};
 try {
   const saved = JSON.parse(localStorage.getItem(UI_KEY));
@@ -553,10 +571,13 @@ function applyDisplay() {
   const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
   const theme = $('theme');
   const font = $('fontSize');
+  const reportDetails = $('reportDetails');
   theme.value = preferences.theme;
   font.value = preferences.fontSize;
+  reportDetails.value = preferences.reportDetails;
   if (!theme.value) theme.value = settingsDefaults.theme;
   if (!font.value) font.value = settingsDefaults.fontSize;
+  if (!reportDetails.value) reportDetails.value = settingsDefaults.reportDetails;
   const update = () => {
     document.documentElement.dataset.theme = theme.value === 'system'
       ? (systemTheme.matches ? 'dark' : 'light') : theme.value;
@@ -567,6 +588,12 @@ function applyDisplay() {
     preferences.fontSize = font.value;
     update();
     savePreferences();
+  };
+  reportDetails.onchange = () => {
+    preferences.reportDetails = reportDetails.value;
+    savePreferences();
+    clearCopyFallback();
+    renderHistory();
   };
   if (systemTheme.addEventListener) systemTheme.addEventListener('change', update);
   else systemTheme.addListener(update);
@@ -1213,19 +1240,25 @@ $('apply').onclick = async () => {
 };
 
 function report(date, rows, pending = false) {
-  const shown = pending ? rows.filter(car => normal(car) && !car.checked) : rows;
-  const {total, required, done} = counts(rows);
-  const statusCounts = STATUS.slice(1)
-    .map(status => [status, rows.filter(car => car.status === status).length])
-    .filter(([status, count]) => status === '不派' || count > 0);
-  const tasks = taskCounts(rows).filter(([, count]) => count > 0);
+  const shown = pending ? rows.filter(filters.pending) : rows;
+  const units = rosterGroups(shown);
+  const orderedCars = units.flatMap(([, cars]) => cars);
+  const {total, required, done} = counts(shown);
+  const withVehicles = preferences.reportDetails !== 'counts';
+  // A multiline task or note must not introduce a roster heading in the summary.
+  const singleLine = text => text.replace(/[\r\n]+/g, ' ／ ');
+  const summary = (label, cars) => cars.length ? [
+    `${singleLine(label)}：${cars.length}輛`,
+    ...(withVehicles ? cars.map(car => singleLine(`${car.unit}｜${rosterVehicleText(car)}`)) : [])
+  ] : [];
   return [
     `${date} 派車確認表`,
+    ...(pending ? [REPORT_PENDING_SCOPE] : []),
     `列管${total}輛 / 應派${required}輛 / 已派${done}輛 / 未確認${required - done}輛`,
-    ...statusCounts.map(([status, count]) => `${status}：${count}輛`),
-    ...tasks.map(([task, count]) => `任務 ${task}：${count}輛`),
+    ...STATUS.slice(1).flatMap(status => summary(status, orderedCars.filter(car => car.status === status))),
+    ...[...taskGroups(orderedCars)].flatMap(([task, cars]) => summary(`任務 ${task}`, cars)),
     REPORT_CREW,
-    ...rosterGroups(shown).flatMap(([unit, cars]) => {
+    ...units.flatMap(([unit, cars]) => {
       const types = [...new Set(cars.map(type))];
       const countsByType = vehicleCounts(cars, types);
       const heading = unit + '｜' + types.map(name => name + ' ' + countsByType.get(name)).join('、');
@@ -1237,7 +1270,7 @@ async function copyText(text) {
   const fallback = $('copyFallback');
   try {
     await navigator.clipboard.writeText(text);
-    fallback.hidden = true;
+    clearCopyFallback();
     toast('已複製');
   } catch {
     fallback.hidden = false;
@@ -1312,7 +1345,19 @@ $('reset').onclick = async () => {
   if (await changeRecord(date, (_rows, draft) => dayRows(draft.base, date), {existingOnly: true})) render();
 };
 setInterval(refreshDate, 1000);
-function taskCounts(rows){const m=new Map(TASKS.map(t=>[t,0]));for(const c of rows)if(c.task)m.set(c.task,(m.get(c.task)||0)+1);return [...m]}
+function taskGroups(rows) {
+  const groups = new Map(TASKS.map(task => [task, []]));
+  for (const car of rows) {
+    if (!car.task) continue;
+    if (!groups.has(car.task)) groups.set(car.task, []);
+    groups.get(car.task).push(car);
+  }
+  return groups;
+}
+
+function taskCounts(rows) {
+  return [...taskGroups(rows)].map(([task, cars]) => [task, cars.length]);
+}
 function renderDateControls() {
   const date = selectedDate;
   lastRenderedToday = dateNow();
@@ -1371,7 +1416,7 @@ function applyWaiting() {
 function offerWorker(w){if(!w)return;waitingWorker=w;versionMsg('新版本已下載，編輯完成後自動更新。');applyWaiting();}
 async function checkVersion(manual=false){if(!reg){if(manual)versionMsg('自動更新需使用 HTTPS 網站及支援 Service Worker 的瀏覽器。');return;}try{await reg.update();if(reg.waiting&&navigator.serviceWorker.controller)offerWorker(reg.waiting);else if(manual&&!updating)versionMsg('已檢查更新；如有新版將自動套用。');}catch(e){if(manual)versionMsg('目前無法連線檢查，仍可使用本機資料。');}}
 $('checkVersion').onclick=()=>checkVersion(true);
-if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V9.6｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V9.6｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V9.6｜目前環境不支援自動更新');
+if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V9.7｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V9.7｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V9.7｜目前環境不支援自動更新');
 
 window.addEventListener('focus', () => {
   refreshDate();

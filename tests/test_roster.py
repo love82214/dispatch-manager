@@ -125,7 +125,7 @@ class RosterRegression(BrowserCase):
             reimported_report = second.decode('utf-8').split('【原始欄位・供重新匯入】', 1)[0]
             self.assertEqual(reimported_report, original_report.replace(TODAY, TOMORROW, 1))
 
-    def test_imports_text_exported_by_v93_including_summary_and_group_counts(self):
+    def test_imports_legacy_plain_reports_with_group_counts(self):
         rows = [
             vehicle('軍1-00000', '衛', checked=True, task='虛構任務 軍P-00000',
                     note='虛構備註 任務：此片語仍是備註\n虛構多行備註'),
@@ -133,26 +133,28 @@ class RosterRegression(BrowserCase):
             vehicle('軍3-00000', '虛構｜勤務中心', status='另有任務', task='虛構交接任務\n虛構任務次行'),
             vehicle('軍T-00000', '空車', status='正常派車', task='虛構測試任務'),
         ]
-        with runtime_at('v9.3') as previous:
-            with self.app(seed=json.dumps(dict(FIXTURE, rows=rows), ensure_ascii=False), previous=previous) as (page, _):
-                navigate(page, 'records')
-                _, text = get_download(page, '#export')
+        seed = json.dumps(dict(FIXTURE, rows=rows), ensure_ascii=False)
+        for tag in ('v9.3', 'v9.6'):
+            with self.subTest(tag=tag), runtime_at(tag) as previous:
+                with self.app(seed=seed, previous=previous) as (page, _):
+                    navigate(page, 'records')
+                    _, text = get_download(page, '#export')
 
-        with self.app(seed=FIXTURE_TEXT) as (page, _):
-            report = text.decode('utf-8')
-            malformed = report.replace('衛｜輕戰 1', '衛｜輕戰 2', 1)
-            show_import(page, malformed)
-            expect(page.locator('#importWarning')).to_contain_text('報表「衛」列出 2 輛，辨識到 1 輛')
-            expect(page.locator('#apply')).to_be_disabled()
-            self.assertEqual(stored_text(page), FIXTURE_TEXT)
-            show_import(page, report)
-            expect(page.locator('#parseResult')).to_contain_text('辨識 4 輛')
-            expect(page.locator('#importWarning')).to_be_hidden()
-            apply_import(page)
-            self.assertEqual(sorted(persisted(page)['rows'], key=lambda row: row['id']),
-                             sorted(rows, key=lambda row: row['id']))
-            self.assertEqual(persisted(page)['history'], FIXTURE['history'])
-            self.assertEqual(persisted(page)['base'], FIXTURE['base'])
+                with self.app(seed=FIXTURE_TEXT) as (page, _):
+                    report = text.decode('utf-8-sig')
+                    malformed = report.replace('衛｜輕戰 1', '衛｜輕戰 2', 1)
+                    show_import(page, malformed)
+                    expect(page.locator('#importWarning')).to_contain_text('報表「衛」列出 2 輛，辨識到 1 輛')
+                    expect(page.locator('#apply')).to_be_disabled()
+                    self.assertEqual(stored_text(page), FIXTURE_TEXT)
+                    show_import(page, report)
+                    expect(page.locator('#parseResult')).to_contain_text('辨識 4 輛')
+                    expect(page.locator('#importWarning')).to_be_hidden()
+                    apply_import(page)
+                    self.assertEqual(sorted(persisted(page)['rows'], key=lambda row: row['id']),
+                                     sorted(rows, key=lambda row: row['id']))
+                    self.assertEqual(persisted(page)['history'], FIXTURE['history'])
+                    self.assertEqual(persisted(page)['base'], FIXTURE['base'])
 
     def test_duplicate_source_vehicle_cannot_merge_into_fixed_or_daily_records(self):
         text = '衛\n軍Ａ－０００００ 虛構甲、虛構乙\n其他\n軍A-00000 虛構丙、虛構丁'
@@ -179,19 +181,21 @@ class RosterRegression(BrowserCase):
                     expect(page.locator('#apply')).to_be_disabled()
                     self.assertEqual(stored_text(page), FIXTURE_TEXT)
 
-    def test_imports_v95_complete_export_with_original_fields(self):
+    def test_imports_legacy_complete_exports_with_original_fields(self):
         row = vehicle('軍2-00000', '其他', checked=True, status='待命', task='虛構任務\n第二行',
                       note='虛構備註', rule={'mon': '虛構週一', 'week': '虛構平日'})
-        with runtime_at('v9.5') as previous:
-            with self.app(seed=json.dumps(dict(FIXTURE, rows=[row])), previous=previous) as (page, _):
-                navigate(page, 'records')
-                _, text = get_download(page, '#export')
-        with self.app(seed=FIXTURE_TEXT) as (page, _):
-            show_import(page, text.decode('utf-8-sig'))
-            expect(page.locator('#parseResult')).to_contain_text('其他：1 輛')
-            expect(page.locator('#importWarning')).to_be_hidden()
-            apply_import(page)
-            self.assertEqual(persisted(page), dict(FIXTURE, rows=[row]))
+        original = dict(FIXTURE, rows=[row])
+        for tag, button in (('v9.5', '#export'), ('v9.6', '#exportFull')):
+            with self.subTest(tag=tag), runtime_at(tag) as previous:
+                with self.app(seed=json.dumps(original), previous=previous) as (page, _):
+                    navigate(page, 'records')
+                    _, text = get_download(page, button)
+                with self.app(seed=FIXTURE_TEXT) as (page, _):
+                    show_import(page, text.decode('utf-8-sig'))
+                    expect(page.locator('#parseResult')).to_contain_text('其他：1 輛')
+                    expect(page.locator('#importWarning')).to_be_hidden()
+                    apply_import(page)
+                    self.assertEqual(persisted(page), original)
 
     def test_add_and_edit_menu_offer_other_before_empty_unit(self):
         with self.app(seed=FIXTURE_TEXT) as (page, _):
@@ -226,7 +230,7 @@ class ReportSummary(BrowserCase):
             for index in range(31)
         ]
         seed = json.dumps(dict(FIXTURE, date=day, rows=rows), ensure_ascii=False)
-        expected = [
+        expected_totals = [
             f'{day} 派車確認表',
             '列管31輛 / 應派27輛 / 已派0輛 / 未確認27輛',
             '不派：4輛',
@@ -241,12 +245,17 @@ class ReportSummary(BrowserCase):
                 navigate(page, 'settings')
                 page.locator('#fontSize').select_option('large')
                 expect(page.locator('html')).to_have_css('font-size', '19px')
+                expect(page.locator('#reportDetails')).to_have_value('vehicles')
                 navigate(page, 'records')
                 page.locator(f'[data-preview-date="{day}"]').click()
                 preview = page.locator('#historyText')
                 expect(preview).to_be_visible()
                 body = preview.text_content()
-                self.assertEqual(body.split('\n\n', 1)[0].splitlines(), expected)
+                summary = body.split('\n\n', 1)[0].splitlines()
+                prefix = '虛構手機測試排組｜☐ '
+                self.assertEqual([line for line in summary if not line.startswith(prefix)], expected_totals)
+                self.assertEqual([line.removeprefix(prefix).split()[0] for line in summary if line.startswith(prefix)],
+                                 [f'軍T-{index:05d}' for index in (27, 28, 29, 30, 0, 1, 2)])
                 self.assertTrue(preview.evaluate('pre => pre.scrollWidth <= pre.clientWidth + 1'))
                 self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
 
@@ -270,7 +279,12 @@ class ReportSummary(BrowserCase):
                     page.locator('#copyPending').click()
                     expect(fallback).not_to_have_value(body)
                     pending = fallback.input_value()
-                    self.assertEqual(pending.split('\n\n', 1)[0].splitlines(), expected)
+                    summary = pending.split('\n\n', 1)[0].splitlines()
+                    self.assertEqual([line for line in summary if not line.startswith(prefix)], [
+                        f'{day} 派車確認表', '統計範圍：正常派車且未確認的車輛',
+                        '列管27輛 / 應派27輛 / 已派0輛 / 未確認27輛',
+                        '任務 消防編組：3輛', '左車長、右駕駛',
+                    ])
                     self.assertIn('☐ 軍T-00000', pending)
                     self.assertNotIn('軍T-00027', pending)
                     page.evaluate('window.fixtureRejectClipboard = false')
@@ -280,9 +294,89 @@ class ReportSummary(BrowserCase):
 
                 self.assertEqual(stored_text(page), seed)
 
+    def test_report_details_follow_group_order_and_counts_only_setting_persists(self):
+        task = '虛構訓練任務'
+        rows = [
+            vehicle('軍2-00003', '虛構末組', status='待命', task=task),
+            vehicle('軍2-00002', '其他', status='待命', task=task),
+            vehicle('軍2-00001', '營', status='待命', task=task),
+            vehicle('軍2-00000', '保', status='待命', task=task, checked=True),
+            vehicle('軍1-00000', '保', task=task),
+        ]
+        seed = json.dumps(dict(FIXTURE, rows=rows), ensure_ascii=False)
+        with self.app(width=320, seed=seed, init=CAPTURE_CLIPBOARD) as (page, _):
+            navigate(page, 'records')
+            page.locator(f'[data-preview-date="{TODAY}"]').click()
+            preview = page.locator('#historyText')
+            full = preview.text_content()
+            summary, roster = full.split('\n左車長、右駕駛\n', 1)
+            status_summary, task_summary = summary.split(f'\n任務 {task}：5輛\n', 1)
+            special = '保｜☑ 軍2-00000 虛構車長、虛構駕駛（待命） 任務：虛構訓練任務 備註：虛構固定備註'
+            pending_detail = '保｜☐ 軍1-00000 虛構車長、虛構駕駛 任務：虛構訓練任務 備註：虛構固定備註'
+            status_details = status_summary.split('\n待命：4輛\n', 1)[1].splitlines()
+            self.assertEqual(status_details[0], special)
+            self.assertEqual([line.split('｜', 1)[0] for line in status_details], ['保', '營', '其他', '虛構末組'])
+            self.assertEqual(task_summary.splitlines(), [special, pending_detail, *status_details[1:]])
+            self.assertEqual([line.split('｜', 1)[0] for line in roster.splitlines() if '｜' in line],
+                             ['保', '營', '其他', '虛構末組'])
+
+            page.evaluate('window.fixtureRejectClipboard = true')
+            page.locator('#copy').click()
+            expect(page.locator('#copyFallback')).to_have_value(full)
+            navigate(page, 'settings')
+            page.locator('#reportDetails').select_option('counts')
+            navigate(page, 'records')
+            compact = '\n'.join([
+                f'{TODAY} 派車確認表', '列管5輛 / 應派1輛 / 已派0輛 / 未確認1輛',
+                '待命：4輛', f'任務 {task}：5輛', '左車長、右駕駛', roster,
+            ])
+            self.assertEqual(preview.text_content(), compact)
+            expect(page.locator('#copyFallback')).to_be_hidden()
+            page.locator('#copy').click()
+            expect(page.locator('#copyFallback')).to_have_value(compact)
+            ordinary = get_download(page, '#export')
+            self.assertEqual(ordinary[1].decode('utf-8-sig'), compact)
+            navigate(page, 'overview')
+            self.assertEqual(get_download(page, '[data-quick="export"]'), ordinary)
+
+            page.reload()
+            navigate(page, 'settings')
+            expect(page.locator('#reportDetails')).to_have_value('counts')
+            navigate(page, 'records')
+            page.locator(f'[data-preview-date="{TODAY}"]').click()
+            self.assertEqual(preview.text_content(), compact)
+            navigate(page, 'settings')
+            page.locator('#reportDetails').select_option('vehicles')
+            navigate(page, 'records')
+            self.assertEqual(preview.text_content(), full)
+            self.assertEqual(stored_text(page), seed)
+
+    def test_pending_scope_excludes_confirmed_and_special_vehicles_with_the_same_task(self):
+        task = '虛構共用任務'
+        rows = [
+            vehicle('軍1-00000', '保', task=task),
+            vehicle('軍1-00001', '保', task=task, checked=True),
+            vehicle('軍2-00000', '其他', task=task, status='另有任務'),
+        ]
+        with self.app(seed=json.dumps(dict(FIXTURE, rows=rows)), init=CAPTURE_CLIPBOARD) as (page, _):
+            navigate(page, 'records')
+            page.locator('#copyPending').click()
+            expect(page.locator('#toast')).to_have_text('已複製')
+            pending = page.evaluate('window.fixtureClipboardText')
+            self.assertEqual(pending.splitlines()[:6], [
+                f'{TODAY} 派車確認表', '統計範圍：正常派車且未確認的車輛',
+                '列管1輛 / 應派1輛 / 已派0輛 / 未確認1輛',
+                f'任務 {task}：1輛',
+                f'保｜☐ 軍1-00000 虛構車長、虛構駕駛 任務：{task} 備註：虛構固定備註', '左車長、右駕駛',
+            ])
+            self.assertNotIn('軍1-00001', pending)
+            self.assertNotIn('軍2-00000', pending)
+            self.assertEqual(pending.count('軍1-00000'), 2)
+            self.assertEqual(persisted(page)['rows'], rows)
+
     def test_plain_copy_can_be_reimported_with_visible_fields_and_preview_warnings(self):
         rows = [
-            vehicle('軍1-00000', '其他', checked=True, task='虛構補給任務', note='虛構備註\n虛構第二行',
+            vehicle('軍1-00000', '其他', checked=True, task='虛構補給任務', note='虛構備註\n左車長、右駕駛\n\n虛構第二行',
                     rule={'mon': '虛構週一', 'week': '虛構平日'}),
             vehicle('軍2-00000', '其他', checked=True, status='不派', driver=''),
             vehicle('軍3-00000', '虛構｜勤務中心', status='另有任務', note='虛構交接'),
@@ -299,14 +393,34 @@ class ReportSummary(BrowserCase):
             self.assertIn('任務 虛構補給任務：1輛', copied)
             self.assertIn('☑ 軍2-00000', copied)
             self.assertIn('☐ 軍8-00000', copied)
+            divider = '\n左車長、右駕駛\n'
+            summary, official = copied.split(divider, 1)
+            self.assertIn('備註：虛構備註 ／ 左車長、右駕駛 ／ 虛構第二行', summary)
+            self.assertEqual(copied.count('☑ 軍2-00000'), 3)
 
             page.locator('#nextDate').click()
-            show_import(page, copied.replace('（另有任務）', '（虛構未知狀態）', 1))
+            for malformed in (summary, summary + '\n' + official):
+                show_import(page, malformed)
+                expect(page.locator('#importWarning')).to_contain_text('找不到有效的「左車長、右駕駛」分隔列')
+                expect(page.locator('#apply')).to_be_disabled()
+                self.assertEqual(persisted(page), original)
+
+            show_import(page, summary + divider + official.replace('（另有任務）', '（虛構未知狀態）', 1))
             expect(page.locator('#importWarning')).to_contain_text('無法辨識欄位「虛構未知狀態」')
             self.assertEqual(persisted(page), original)
 
-            show_import(page, copied.replace('其他｜輕戰 1、悍馬 1\n',
-                                             '其他｜輕戰 1、悍馬 1、軍9 1\n☑ 軍9-00000 虛構排除項\n'))
+            repeated = next(line for line in official.splitlines() if line.startswith('☑ 軍2-00000'))
+            show_import(page, summary + divider + official.replace(repeated, repeated + '\n' + repeated, 1))
+            expect(page.locator('#importWarning')).to_contain_text('重複車號：軍2-00000')
+            expect(page.locator('#apply')).to_be_disabled()
+            self.assertEqual(persisted(page), original)
+
+            # A chat client can omit the title and the blank line below the divider.
+            changed_summary = summary.split('\n', 1)[1].replace('（另有任務）', '（虛構未知狀態）')
+            changed_summary += '\n其他｜☑ 軍Q-00000 虛構摘要車長、虛構摘要駕駛'
+            official = official.lstrip('\n').replace('其他｜輕戰 1、悍馬 1\n',
+                                                    '其他｜輕戰 1、悍馬 1、軍9 1\n☑ 軍9-00000 虛構排除項\n')
+            show_import(page, (changed_summary + divider + official).replace('\n', '\r\n'))
             expect(page.locator('#parseResult')).to_contain_text('辨識 5 輛｜排除軍9 1 輛')
             expect(page.locator('#parseResult')).to_contain_text('虛構｜勤務中心：2 輛')
             expect(page.locator('#importWarning')).to_be_hidden()
@@ -317,7 +431,7 @@ class ReportSummary(BrowserCase):
             visible_fields = [{key: value for key, value in row.items() if key != 'rule'} for row in rows]
             self.assertEqual(sorted(imported, key=lambda row: row['id']), sorted(visible_fields, key=lambda row: row['id']))
 
-    def test_fixed_zeros_and_ordered_nonzero_details_keep_chart_counts(self):
+    def test_zeros_are_hidden_and_summary_order_keeps_chart_counts(self):
         statuses = ['正常派車', '臨時不派', '另有任務', '待命', '故障維修', '空車']
         rows = [
             vehicle(f'軍T-{index:05d}', '虛構摘要排組', status=status, checked=index == 0, task='')
@@ -329,13 +443,14 @@ class ReportSummary(BrowserCase):
         histories = {YESTERDAY: with_tasks, TOMORROW: rows}
         seed = json.dumps(dict(FIXTURE, rows=[], history=histories), ensure_ascii=False)
         with self.app(seed=seed) as (page, _):
+            navigate(page, 'settings')
+            page.locator('#reportDetails').select_option('counts')
             navigate(page, 'records')
             page.locator(f'[data-preview-date="{TODAY}"]').click()
             preview = page.locator('#historyText')
             self.assertEqual(preview.text_content().splitlines(), [
                 f'{TODAY} 派車確認表',
                 '列管0輛 / 應派0輛 / 已派0輛 / 未確認0輛',
-                '不派：0輛',
                 '左車長、右駕駛',
             ])
 
@@ -347,7 +462,7 @@ class ReportSummary(BrowserCase):
                 self.assertEqual(preview.text_content().split('\n\n', 1)[0].splitlines(), [
                     f'{date} 派車確認表',
                     '列管6輛 / 應派1輛 / 已派1輛 / 未確認0輛',
-                    '不派：0輛', *(f'{status}：1輛' for status in statuses[1:]),
+                    *(f'{status}：1輛' for status in statuses[1:]),
                     *tasks, '左車長、右駕駛',
                 ])
 
