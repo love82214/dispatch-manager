@@ -224,3 +224,4 @@ legend { padding-inline: .2rem; font-weight: 650; }
 .catalog-entry small { display: block; }
 .report-preview { border-top: 1px solid var(--line); padding-top: .6rem; }
 .update-notes { margin-block: .5rem; padding-inline-start: 1.25rem; font-size: .9rem; }
+#importStatuses { margin-block-start: .55rem; }

@@ -7,6 +7,7 @@ const DispatchReport = (() => {
   const GENERAL = '一般派車';
   const FULL = '完整名單';
   const NORMAL = '正常派車';
+  const TASK_PREFIX = '任務 ';
   const RULE = '────────';
   const COUNTS = /^列管\s*(\d+)\s*輛\s*[/／]\s*應派\s*(\d+)\s*輛\s*[/／]\s*已派\s*(\d+)\s*輛(?:\s*[/／]\s*未確認\s*(\d+)\s*輛)?$/u;
   const HEADING = /^(.*?)(?:[:：]\s*(\d+)\s*輛|[（(]\s*(\d+)\s*輛[）)])$/u;
@@ -20,6 +21,7 @@ const DispatchReport = (() => {
     markPending: true, groupTotal: false, connector: CONNECTORS[0], spacing: 'blank',
     titleStyle: 'colon', brackets: false, separator: false, topTypes: ['1', '3', '2'],
     bottomTypes: 'all', typeOrder: ['1', '3', '2'], unitOrder: [], taskOrder: [],
+    // Keep the V10.0 preset field readable. Compact reports always show each vehicle once.
     hideZero: true, hideDuplicate: true
   });
 
@@ -183,6 +185,7 @@ const DispatchReport = (() => {
     if (detail.startsWith('（未確認）')) {
       if (car.checked === true) issues.push(`${car.id} 的勾選與未確認標示有衝突，請人工核對。`);
       car.checked = false;
+      car.status = NORMAL;
       detail = detail.slice('（未確認）'.length).trimStart();
     }
     const markers = [];
@@ -203,7 +206,7 @@ const DispatchReport = (() => {
       const field = {'派遣狀態': 'status', '任務': 'task', '備註': 'note'}[marker[1]];
       const raw = detail.slice(marker.index + marker[0].length, markers[index + 1]?.index ?? detail.length);
       const value = unquote(raw + (field === 'note' ? continuation : ''));
-      if (car[field] !== undefined || (field === 'status' && !statuses.includes(value))) {
+      if ((car[field] !== undefined && car[field] !== value) || (field === 'status' && !statuses.includes(value))) {
         issues.push(`${car.id} 的${marker[1]}欄位重複或無法辨識，請人工核對。`);
       } else car[field] = value;
     }
@@ -313,16 +316,21 @@ const DispatchReport = (() => {
   function validate(text, model, context) {
     const parsed = readText(text, context);
     if (!parsed || parsed.issues.length) throw new Error(parsed?.issues[0] ?? '無法核對報表格式。');
-    const unique = new Map([...parsed.sections.flatMap(section => section.rows), ...parsed.general.rows]
-      .map(car => [car.id, car]));
+    const actualBlocks = [...parsed.sections, parsed.general];
+    const visible = actualBlocks.flatMap(block => block.rows);
+    const unique = new Map(visible.map(car => [car.id, car]));
     sameVehicles([...unique.values()], model.scope, '整份報表');
+    if (model.compact && (visible.length !== unique.size ||
+        actualBlocks.reduce((total, block) => total + block.count, 0) !== model.scope.length)) {
+      throw new Error('精簡報表含重複車輛，或分類加總與列管數量不符。');
+    }
     if (parsed.pending !== model.pending || parsed.declared.some((value, index) => value !== model.totals[index]) ||
         model.totals.length !== parsed.declared.filter(value => value !== undefined).length ||
         parsed.sections.length !== model.sections.length) {
       throw new Error('報表範圍、主要統計或分類數量與來源不符。');
     }
     const source = [...model.sections, model.general];
-    for (const [index, actual] of [...parsed.sections, parsed.general].entries()) {
+    for (const [index, actual] of actualBlocks.entries()) {
       const expected = source[index];
       if (actual.name !== expected.name || actual.count !== expected.count || actual.groups.length !== expected.groups.length) {
         throw new Error(`「${expected.name}」的標題、數量或排組與來源不符。`);
@@ -340,13 +348,18 @@ const DispatchReport = (() => {
     }
   }
 
+  function hasTaskQualifier(name, statuses) {
+    return name.startsWith(TASK_PREFIX) &&
+      (statuses.includes(name.slice(TASK_PREFIX.length)) || name.startsWith(TASK_PREFIX.repeat(2)));
+  }
+
   function write(date, rows, {pending, preview, mode, options, normalizeId, statuses, tasks, getType, catalogOrder, units}) {
     const scope = pending ? rows.filter(car => car.status === NORMAL && !car.checked) : rows;
     const normal = scope.filter(car => car.status === NORMAL);
     const done = normal.filter(car => car.checked).length;
     const totals = [scope.length, normal.length, done];
     if (options.showPending) totals.push(normal.length - done);
-    const compact = mode === 'compact' && options.hideDuplicate;
+    const compact = mode === 'compact';
     const unitsInOrder = ordered(units, options.unitOrder);
     const groups = (cars, list) => {
       const byUnit = new Map();
@@ -365,8 +378,12 @@ const DispatchReport = (() => {
     });
     const includedTasks = [...new Set([...tasks, ...scope.map(car => car.task).filter(Boolean)])];
     const sections = [
-      ...statuses.filter(status => status !== NORMAL).map(status => section(status, scope.filter(car => car.status === status))),
-      ...ordered(includedTasks, options.taskOrder).map(task => section(task, scope.filter(car => car.task === task)))
+      ...statuses.filter(status => status !== NORMAL).map(status =>
+        section(status, scope.filter(car => car.status === status && (!compact || !car.task)))),
+      ...ordered(includedTasks, options.taskOrder).map(task => section(
+        compact && (statuses.includes(task) || hasTaskQualifier(task, statuses)) ? TASK_PREFIX + task : task,
+        scope.filter(car => car.task === task)
+      ))
     ].filter(block => block.count || !options.hideZero);
     const lower = compact ? normal.filter(car => !car.task) : scope;
     const general = {name: compact ? GENERAL : FULL, count: lower.length, groups: groups(lower, options.bottomTypes)};
@@ -389,7 +406,7 @@ const DispatchReport = (() => {
     ];
     const text = blocks.join(classGap);
     // The pending scope is readable context placed immediately after the primary totals.
-    validate(text, {scope, totals, pending, sections, general}, {normalizeId, statuses});
+    validate(text, {scope, totals, pending, sections, general, compact}, {normalizeId, statuses});
     return text;
   }
 
@@ -405,6 +422,26 @@ const DispatchReport = (() => {
     return {needsChecks, message};
   }
 
+  function totalsIssue(rows, declared, pending) {
+    const [total, required, done, unconfirmed] = declared;
+    if (rows.length !== total) return `報表列管 ${total} 輛，辨識到 ${rows.length} 輛，請核對是否缺少車輛。`;
+    if (pending && rows.some(car => (car.status && car.status !== NORMAL) || car.checked === true)) {
+      return '未確認名單含不在統計範圍的車輛，請人工核對。';
+    }
+    const normal = rows.filter(car => car.status === NORMAL);
+    const unspecified = rows.filter(car => car.status === undefined);
+    const needNormal = required - normal.length;
+    const confirmed = normal.filter(car => car.checked === true).length;
+    const minDone = confirmed + Math.max(0, needNormal - unspecified.filter(car => car.checked !== true).length);
+    const maxDone = confirmed + normal.filter(car => car.checked === undefined).length +
+      Math.min(needNormal, unspecified.filter(car => car.checked !== false).length);
+    if (needNormal < 0 || needNormal > unspecified.length || done < minDone || done > maxDone ||
+        (unconfirmed !== undefined && unconfirmed !== required - done)) {
+      return '應派、已派或未確認統計與可辨識的車輛明細不符，請人工核對。';
+    }
+    return '';
+  }
+
   function read(text, {normalizeId, statuses, tasks, getType, choices = {}}) {
     const parsed = readText(text, {normalizeId, statuses});
     if (!parsed) return null;
@@ -412,21 +449,31 @@ const DispatchReport = (() => {
     const result = {rows: [], issues, ignored};
     if (!general || issues.length) return {...result, blocked: true};
     const errors = [];
+    const compact = general.name === GENERAL;
     const countsOnly = !sections.some(section => section.groups.length) &&
       (sections.some(section => section.count) || general.rows.some(car => car.task || car.status));
     const candidates = sections.map(({name, count}, index) => statuses.includes(name) && name !== NORMAL && count ? index : -1)
       .filter(index => index >= 0);
-    const normalCount = declared[1];
     const statusRows = candidates.flatMap(index => sections[index].rows);
     const statusIds = new Set(statusRows.map(car => car.id));
-    const suspicious = !countsOnly && (statusIds.size !== declared[0] - normalCount || statusIds.size !== statusRows.length ||
-      (general.name === GENERAL && general.rows.some(car => statusIds.has(car.id))));
+    const suspicious = !countsOnly && (statusIds.size > declared[0] - declared[1] ||
+      statusIds.size !== statusRows.length || (compact && general.rows.some(car => statusIds.has(car.id))));
     const ambiguous = candidates.filter(index => {
       const name = sections[index].name;
       return (tasks.includes(name) || sections.filter(section => section.name === name && section.count).length > 1 ||
         suspicious) && !countsOnly;
-    }).map(index => ({index, name: sections[index].name, count: sections[index].count}));
-    const unresolved = ambiguous.filter(({index}) => !['status', 'task'].includes(choices[index]));
+    }).map(index => ({index, name: sections[index].name, count: sections[index].count,
+      options: [['status', '派遣狀態'], ['task', '同名自訂任務']]}));
+    if (compact) for (const [index, {name, count}] of sections.entries()) {
+      if (count && hasTaskQualifier(name, statuses)) {
+        ambiguous.push({index, name, count, options: [
+          ['task', '任務「' + name.slice(TASK_PREFIX.length) + '」'],
+          ['literal', '沿用舊版完整任務名稱「' + name + '」']
+        ]});
+      }
+    }
+    ambiguous.sort((a, b) => a.index - b.index);
+    const unresolved = ambiguous.filter(({index, options}) => !options.some(([key]) => choices[index] === key));
     if (unresolved.length) {
       issues.push('部分分類可能是派遣狀態或同名自訂任務。請逐一選擇，再核對預覽。');
       return {...result, ambiguous, awaitingCategory: true};
@@ -445,35 +492,31 @@ const DispatchReport = (() => {
     };
     const kinds = new Set();
     for (const [index, block] of sections.entries()) {
-      const field = choices[index] ?? (statuses.includes(block.name) && block.name !== NORMAL ? 'status' : 'task');
-      const key = field + ':' + block.name;
+      const qualified = compact && hasTaskQualifier(block.name, statuses);
+      const choice = choices[index];
+      const field = choice === 'literal' || qualified ? 'task' :
+        choice || (statuses.includes(block.name) && block.name !== NORMAL ? 'status' : 'task');
+      const name = qualified && choice !== 'literal' ? block.name.slice(TASK_PREFIX.length) : block.name;
+      if (field === 'task' && block.count && !name.trim()) errors.push('報表含空白任務名稱，請核對分類。');
+      const key = field + ':' + name;
       if (!countsOnly && kinds.has(key)) errors.push(`分類「${block.name}」重複，請人工核對。`);
       kinds.add(key);
       for (const car of block.rows) {
         merge(car);
-        merge({id: car.id, [field]: block.name});
+        merge({id: car.id, [field]: name});
       }
     }
-    if (general.name === GENERAL) {
+    if (compact) {
       const overlap = general.rows.find(car => cars.has(car.id));
       if (overlap) errors.push(`${overlap.id} 同時位於一般派車及上方分類，請人工核對。`);
       if (general.rows.some(car => car.task || (car.status && car.status !== NORMAL))) {
         errors.push('一般派車區含特殊狀態或任務，請人工核對。');
       }
     }
-    for (const car of general.rows) merge(general.name === GENERAL ? {...car, task: ''} : car);
-    const rows = [...cars.values()].map(car => ({...car, status: car.status ?? NORMAL}));
-    const normal = rows.filter(car => car.status === NORMAL);
-    const checked = normal.filter(car => car.checked === true).length;
-    const unknown = normal.filter(car => car.checked === undefined).length;
-    if (rows.length !== declared[0]) errors.push(`報表列管 ${declared[0]} 輛，辨識到 ${rows.length} 輛，請核對是否缺少車輛。`);
-    if (normal.length !== normalCount || declared[2] < checked || declared[2] > checked + unknown ||
-        (declared[3] !== undefined && declared[3] !== normalCount - declared[2])) {
-      errors.push('應派、已派或未確認統計與可辨識的車輛明細不符，請人工核對。');
-    }
-    if (pending && rows.some(car => car.status !== NORMAL || car.checked === true)) {
-      errors.push('未確認名單含不在統計範圍的車輛，請人工核對。');
-    }
+    for (const car of general.rows) merge(compact ? {...car, task: '', status: NORMAL} : car);
+    const rows = [...cars.values()].map(car => !compact || pending ? {...car, status: car.status ?? NORMAL} : car);
+    const totalsError = totalsIssue(rows, declared, pending);
+    if (totalsError) errors.push(totalsError);
     if (countsOnly) {
       const actual = new Map();
       const tally = name => actual.set(name, (actual.get(name) ?? 0) + 1);
@@ -489,6 +532,8 @@ const DispatchReport = (() => {
       }
     }
     const {needsChecks, message} = importGaps(rows);
+    const needsStatuses = rows.some(car => car.status === undefined);
+    if (needsStatuses) issues.push('精簡報表的任務分類省略部分派遣狀態。請沿用相同車號已有的狀態，或核對後逐車指定。');
     if (rows.length) issues.push(message);
     const unverifiedTypes = [...sections, general].some(block => block.groups.some(group => {
       const auto = new Map();
@@ -499,8 +544,9 @@ const DispatchReport = (() => {
       return [...group.types].some(([name, count]) => auto.get(name) !== count);
     }));
     if (unverifiedTypes) issues.push('部分車種小計與本機自動辨識不同，請核對自訂車種或手動指定車種。');
-    return {...result, rows, needsChecks, ambiguous, issues: [...new Set([...errors, ...issues])], blocked: errors.length > 0};
+    return {...result, rows, needsChecks, needsStatuses, declared, pending, ambiguous,
+      issues: [...new Set([...errors, ...issues])], blocked: errors.length > 0};
   }
 
-  return {format, ordered, write, read, importGaps};
+  return {format, ordered, write, read, importGaps, totalsIssue};
 })();
