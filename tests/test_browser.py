@@ -33,6 +33,8 @@ class BrowserRegression(BrowserCase):
                 expect(page.locator('#checkVersion')).to_be_visible()
                 page.locator('#reportSettings summary').click()
                 page.locator('#vehicleSettings summary').click()
+                page.locator('#taskSettings summary').click()
+                expect(page.locator('#taskEntries')).to_contain_text('消防編組')
                 expect(page.locator('#formatPreview')).to_contain_text('派車確認表')
                 self.assertTrue(page.locator('#checkVersion').evaluate("""button => {
                   const style = getComputedStyle(button);
@@ -71,6 +73,7 @@ class BrowserRegression(BrowserCase):
             page.locator('#parse').click()
             expect(page.locator('#parseResult')).to_contain_text('辨識 5 輛')
             page.locator('#importCheckPolicy').select_option('keep')
+            page.locator('#normalNewImportStatuses').click()
             page.once('dialog', lambda dialog: dialog.accept())
             page.locator('#apply').click()
             expect(page.locator('[data-check="軍1-00000"]')).to_be_checked()
@@ -189,6 +192,10 @@ class BrowserRegression(BrowserCase):
                 if page.locator('#theme').count():
                     page.locator('#theme').select_option('dark')
                     page.locator('#fontSize').select_option('large')
+                if page.locator('#reportSettings').count():
+                    page.locator('#reportSettings summary').click()
+                    page.locator('[data-format="showMode"]').check()
+                report_prefs = page.evaluate("localStorage.getItem('dispatch-report-ui')")
                 backup = get_download(page, '#backup')
                 if page.locator('.bottom-nav').count():
                     navigate(page, 'dispatch')
@@ -206,12 +213,13 @@ class BrowserRegression(BrowserCase):
                 expect(page).to_have_title(f'每日派車管理 V{VERSION}', timeout=15000)
                 wait_cache(page, VERSION)
                 self.assertEqual(stored_text(page), baseline)
+                self.assertEqual(page.evaluate("localStorage.getItem('dispatch-report-ui')"), report_prefs)
                 expect(page.locator('html')).to_have_css('color-scheme', 'dark')
                 expect(page.locator('html')).to_have_css('font-size', '19px')
                 expect(page.locator('#updateAnnouncement')).to_be_visible()
                 expect(page.locator('#announcementTitle')).to_have_text(page.locator('.changelog p').first.text_content())
-                if VERSION == '10.0':
-                    expect(page.locator('#announcementNotes li')).to_have_count(9)
+                if VERSION == '10.1':
+                    expect(page.locator('#announcementNotes li')).to_have_count(7)
                 page.locator('#openUpdateCenter').click()
                 expect(page.locator('.changelog')).to_have_attribute('open', '')
                 expect(page.locator('#updateUnread')).to_be_hidden()
@@ -233,6 +241,9 @@ class BrowserRegression(BrowserCase):
                 page.locator(f'[data-preview-date="{TODAY}"]').click()
                 expect(page.locator('#historyText')).to_contain_text('虛構任務：1輛\n虛構測試組\n軍T-00000')
                 navigate(page, 'dispatch')
+                page.locator('[data-edit]').click()
+                expect(page.locator('#eTaskChoice option', has_text='虛構歷史任務1')).to_have_count(1)
+                page.locator('#closeEditor').click()
                 page.locator('#startReview').click()
                 page.locator('#confirmReview').click()
                 expect(page.locator('#undoReview')).to_be_visible()
