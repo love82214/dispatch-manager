@@ -18,10 +18,15 @@ const GROUP_STATISTICS = /^(.*)[｜|]\s*(車種統計(?:[:：].*)?|[^｜|、，,
 const REPORT_TITLE = /^\d{4}-\d{2}-\d{2}\s+派車確認表$/;
 const REPORT_CREW = '左車長、右駕駛';
 const REPORT_CREW_LINE = /^左\s*車長\s*[、，,]\s*右\s*駕駛$/;
-const REPORT_SUMMARY_PREFIX = /[｜|]\s*[☑☐]\s*$/u;
+const REPORT_COMPACT = '報表模式：精簡明細版';
+const REPORT_CONTINUATION = '  ↳ ';
+const REPORT_SUMMARY_ROW = new RegExp(`^(.*?)[｜|]\\s*([☑☐])\\s*(${VEHICLE_ID.source})(.*)$`, 'u');
 const REPORT_ROW_START = /^[☑☐]\s*軍/u;
+const REPORT_TOTAL = /^列管\s*([0-9０-９]+)\s*輛\s*[/／]\s*應派/u;
+const REPORT_LITERAL = /\\([\\、，,／/：:（）()【】\[\]])|\0/g;
 const REPORT_PENDING_SCOPE = '統計範圍：正常派車且未確認的車輛';
-const REPORT_STATUS = new RegExp(`^(?:${STATUS.join('|')})\\s*[:：]\\s*\\d+\\s*輛$`);
+const REPORT_STATUS = new RegExp(`^(${STATUS.join('|')})\\s*[:：]\\s*\\d+\\s*輛$`);
+const REPORT_TASK = /^任務\s+(.*)[:：]\s*\d+\s*輛$/;
 const MARKED_STATUS = new RegExp(`[（(【\\[]\\s*(${STATUS.join('|')})\\s*[）)】\\]]`, 'g');
 const PLAIN_STATUS = new RegExp(`(?:^|\\s)(${STATUS.join('|')})(?=\\s|$)`);
 const FIELD_MARKERS = /(任務|備註)\s*[:：]\s*/g;
@@ -45,18 +50,21 @@ function encodeRosterReport(text, rows) {
   return [body, '', ROSTER_DATA_LINE, rosterChecksum(body + '\n' + fields), fields].join('\n');
 }
 
+function rejectedRoster(issue) {
+  return {rows: [], issues: [issue], ignored: [], blocked: true};
+}
+
 function readRosterReport(text) {
   const separator = '\n\n' + ROSTER_DATA_LINE + '\n';
   const at = text.lastIndexOf(separator);
   const hasHeader = text.split('\n', 3).includes(ROSTER_VERSION_LINE);
   if (!hasHeader && at < 0) return null;
-  const rejected = issue => ({rows: [], issues: [issue], ignored: [], blocked: true});
-  if (!hasHeader || at < 0) return rejected('完整文字名單不完整。請重新複製或匯出整份名單。');
+  if (!hasHeader || at < 0) return rejectedRoster('完整文字名單不完整。請重新複製或匯出整份名單。');
   const payload = text.slice(at + separator.length);
   const split = payload.indexOf('\n');
   const fields = payload.slice(split + 1);
   if (split < 0 || payload.slice(0, split) !== rosterChecksum(text.slice(0, at) + '\n' + fields)) {
-    return rejected('完整文字名單已更動或截斷。請使用完整的原始匯出內容。');
+    return rejectedRoster('完整文字名單已更動或截斷。請使用完整的原始匯出內容。');
   }
   try {
     const rows = JSON.parse(fields);
@@ -66,14 +74,14 @@ function readRosterReport(text) {
   } catch {
     // The original data block is never used as a partial roster.
   }
-  return rejected('完整文字名單的原始欄位無效或含重複車號。');
+  return rejectedRoster('完整文字名單的原始欄位無效或含重複車號。');
 }
 
 function isReportPreamble(line, fromReport) {
-  return REPORT_TITLE.test(line) || REPORT_CREW_LINE.test(line) || line === REPORT_PENDING_SCOPE ||
+  return REPORT_TITLE.test(line) || REPORT_CREW_LINE.test(line) || line === REPORT_PENDING_SCOPE || line === REPORT_COMPACT ||
     /^尚未建立紀錄[（(]固定編組預覽[）)]$/.test(line) ||
     /^(?:日期(?:[:：\s]|$)|派車確認表?$|北測派車(?:\s|$)|(?:列管|應派)\s*\d+\s*(?:台|輛))/.test(line) ||
-    (fromReport && (REPORT_STATUS.test(line) || /^任務\s+.*[:：]\s*\d+\s*輛$/.test(line)));
+    (fromReport && (REPORT_STATUS.test(line) || REPORT_TASK.test(line)));
 }
 
 function rosterUnitHeading(line, fromReport, summary) {
@@ -127,6 +135,26 @@ function rosterVehicleFields(text, unit, fromReport) {
   return {captain, driver, status, ...fields, additional: additional.length, separated, unknownField};
 }
 
+function readRosterVehicle(id, unit, prefix, text, issues, {fromReport, compact = false}) {
+  // Hide escaped punctuation while reading the inline fields, then restore their literal values.
+  const literals = [];
+  const input = compact ? text.replace(REPORT_LITERAL, (_, literal) => `\0${literals.push(literal ?? '\0') - 1}\0`) : text;
+  const {additional, separated, unknownField, ...fields} = rosterVehicleFields(input, unit, fromReport);
+  if (literals.length) {
+    for (const field of ['captain', 'driver', 'task', 'note']) {
+      fields[field] = fields[field].replace(/\0(\d+)\0/g, (_, index) => literals[index]);
+    }
+  }
+  if (additional) issues.push(`${id}：多於兩個人員欄位，已放入備註。`);
+  if (unknownField) issues.push(`${id}：無法辨識欄位「${unknownField}」，請核對人員或派遣狀態。`);
+  if (fromReport && !separated && fields.captain) {
+    issues.push(`${id}：舊版文字只有一個姓名，請核對車長與駕駛欄位。`);
+  } else if (fields.status === '正常派車' && (!fields.captain || !fields.driver)) {
+    issues.push(`${id}：車長或駕駛未填，請確認。`);
+  }
+  return {id, unit, ...fields, checked: CHECKED_MARK.test(prefix)};
+}
+
 function applyRosterRules(rows, rules, issues) {
   for (const line of rules) {
     const rule = line.match(/^(?:註|備註|注)\s*[:：]\s*(\S+)\s*(?:禮拜|星期|週)一車長派([^、，,]+)[、，,]\s*二[～~至-]五派(.+)$/u);
@@ -141,24 +169,126 @@ function applyRosterRules(rows, rules, issues) {
   }
 }
 
+function rosterVehiclePrefix(line, idIndex) {
+  return line.slice(0, idIndex).replace(LINE_DECORATION, '').replace(/^[0-9０-９]+[.．、)）]\s*/, '');
+}
+
+function summaryVehicle(line) {
+  const firstId = line.match(VEHICLE_ID);
+  if (!firstId || ROW_PREFIX.test(rosterVehiclePrefix(line, firstId.index))) return null;
+  const row = line.match(REPORT_SUMMARY_ROW);
+  if (!row) return null;
+  const [, unit, prefix, id, details] = row;
+  return {id: idNorm(id), unit: unit.trim() || UNCONFIRMED_UNIT, prefix, details: details.trimStart()};
+}
+
+function readCompactDetails(lines, index, text) {
+  while (lines[index + 1]?.startsWith(REPORT_CONTINUATION) || lines[index + 1] === REPORT_CONTINUATION.trimEnd()) {
+    text += '\n' + lines[++index].slice(REPORT_CONTINUATION.length);
+  }
+  return {text, index};
+}
+
+function reportSingleLine(text) {
+  return text.replace(/[\r\n]+/g, ' ／ ');
+}
+
+function reportTotal(lines) {
+  for (const line of lines) {
+    const count = line.trim().match(REPORT_TOTAL);
+    if (count) return Number(count[1].normalize('NFKC'));
+  }
+  return null;
+}
+
+function checkReportTotal(parsed, expected, {allowExcluded = false} = {}) {
+  const actual = parsed.rows.length;
+  const includesExcludedVehicles = allowExcluded && expected === actual + parsed.ignored.length;
+  if (expected !== null && expected !== actual && !includesExcludedVehicles) {
+    parsed.blocked = true;
+    parsed.issues.push(`報表列管 ${expected} 輛，辨識到 ${actual} 輛。請核對是否缺少車輛。`);
+  }
+  return parsed;
+}
+
+function mergeReportVehicle(rows, car, issues) {
+  const previous = rows.get(car.id);
+  if (!previous) {
+    rows.set(car.id, car);
+    return true;
+  }
+  const labels = Object.entries({
+    unit: '排組', status: '派遣狀態', captain: '車長', driver: '駕駛', task: '任務', note: '備註', checked: '勾選'
+  }).filter(([field]) => previous[field] !== car[field]).map(([, label]) => label);
+  if (!labels.length) return true;
+  issues.push(`${car.id} 的${labels.join('、')}有衝突，請人工核對。`);
+  return false;
+}
+
+function parseCompactRoster(lines, crewLine, summaryLines) {
+  const expected = reportTotal(summaryLines);
+  if (expected === null) return rejectedRoster('精簡明細版缺少列管總數。請貼上完整報表再核對。');
+  const parsed = parseRosterLines(lines, {preambleEnd: crewLine, fromReport: true, compact: true});
+  const rows = new Map(parsed.rows.map(car => [car.id, car]));
+  const ignored = new Set(parsed.ignored);
+  let section = null;
+  for (let index = 0; index < summaryLines.length; index++) {
+    const line = summaryLines[index].trim();
+    const status = line.match(REPORT_STATUS)?.[1];
+    const task = line.match(REPORT_TASK)?.[1];
+    if (status !== undefined || task !== undefined) {
+      section = {status, task: task?.trim()};
+      continue;
+    }
+    if (!line || isReportPreamble(line, true)) continue;
+    const entry = summaryVehicle(line);
+    if (!entry) {
+      parsed.issues.push(`第${index + 1}行無法辨識摘要明細，請人工核對。`);
+      parsed.blocked = true;
+      continue;
+    }
+    const details = readCompactDetails(summaryLines, index, entry.details);
+    index = details.index;
+    if (excluded(entry.id)) {
+      ignored.add(entry.id);
+      continue;
+    }
+    const car = readRosterVehicle(entry.id, entry.unit, entry.prefix, details.text, parsed.issues,
+      {fromReport: true, compact: true});
+    if ((section?.status !== undefined && section.status !== car.status) ||
+        (section?.task !== undefined && section.task !== reportSingleLine(car.task).trim())) {
+      parsed.issues.push(`${car.id} 的車輛明細與摘要分類有衝突，請人工核對。`);
+      parsed.blocked = true;
+    }
+    if (!mergeReportVehicle(rows, car, parsed.issues)) parsed.blocked = true;
+  }
+  parsed.rows = [...rows.values()];
+  parsed.ignored = [...ignored];
+  parsed.issues = [...new Set(parsed.issues)];
+  return checkReportTotal(parsed, expected);
+}
+
 function parsePlainRoster(text) {
-  const rows = [], issues = [], ignored = [], rules = [];
-  const seen = new Map();
-  const reportedCounts = new Map();
-  const ignoredByUnit = new Map();
   const lines = text.split('\n');
   const crewLine = lines.findIndex(line => REPORT_CREW_LINE.test(line.trim()));
   const summaryLines = crewLine === -1 ? lines : lines.slice(0, crewLine);
-  const hasSummaryRows = summaryLines.some(line => {
-    const vehicle = line.match(VEHICLE_ID);
-    return vehicle && REPORT_SUMMARY_PREFIX.test(line.slice(0, vehicle.index));
-  });
-  if (hasSummaryRows && (crewLine === -1 || summaryLines.some(line => REPORT_ROW_START.test(line.trim())))) {
-    return {rows, ignored, blocked: true, issues: ['找不到有效的「左車長、右駕駛」分隔列。請貼上含完整排組名單的報表。']};
+  const compact = summaryLines.some(line => line.trim() === REPORT_COMPACT);
+  const hasSummaryRows = summaryLines.some(summaryVehicle);
+  if ((compact || hasSummaryRows) && (crewLine === -1 || summaryLines.some(line => REPORT_ROW_START.test(line.trim())))) {
+    return rejectedRoster('找不到有效的「左車長、右駕駛」分隔列。請貼上完整報表。');
   }
+  if (compact) return parseCompactRoster(lines, crewLine, summaryLines);
   const fromReport = hasSummaryRows || lines.slice(0, 3).some(line => REPORT_TITLE.test(line.trim()));
-  // Summary vehicles can repeat. The roster starts after the crew heading.
-  const preambleEnd = fromReport ? crewLine : -1;
+  const parsed = parseRosterLines(lines, {preambleEnd: fromReport ? crewLine : -1, fromReport});
+  // Older detailed reports have a complete grouped roster below the divider.
+  return hasSummaryRows ? checkReportTotal(parsed, reportTotal(summaryLines), {allowExcluded: true}) : parsed;
+}
+
+function parseRosterLines(lines, {preambleEnd, fromReport, compact = false}) {
+  const issues = [], ignored = [], rules = [];
+  const vehicles = new Map();
+  const reportedCounts = new Map();
+  const ignoredByUnit = new Map();
   let unit = UNCONFIRMED_UNIT;
   let blocked = false;
 
@@ -172,8 +302,7 @@ function parsePlainRoster(text) {
     const summary = line.match(GROUP_STATISTICS);
     const heading = rosterUnitHeading(line, fromReport, summary);
     const vehicle = line.match(VEHICLE_ID);
-    const prefix = vehicle ? line.slice(0, vehicle.index).replace(LINE_DECORATION, '')
-      .replace(/^[0-9０-９]+[.．、)）]\s*/, '') : '';
+    const prefix = vehicle ? rosterVehiclePrefix(line, vehicle.index) : '';
     const startsRow = vehicle && (fromReport ? /^[☑☐]\s*$/.test(prefix) : ROW_PREFIX.test(prefix));
     if (heading && !startsRow) {
       unit = heading;
@@ -187,12 +316,17 @@ function parsePlainRoster(text) {
     if (!startsRow) {
       unit = UNCONFIRMED_UNIT;
       issues.push(`第${index + 1}行排組待確認：${line}`);
+      if (compact) blocked = true;
       continue;
     }
 
     const rowLine = index + 1;
     let rest = line.slice(vehicle.index + vehicle[0].length).replace(/^[:：\s]+/, '');
-    if (preambleEnd >= 0 && /(?:任務|備註)\s*[:：]/.test(rest)) {
+    if (compact) {
+      const details = readCompactDetails(lines, index, rest);
+      rest = details.text;
+      index = details.index;
+    } else if (preambleEnd >= 0 && /(?:任務|備註)\s*[:：]/.test(rest)) {
       // A report row's final field can continue on the following lines.
       const details = [rest];
       while (index + 1 < lines.length) {
@@ -208,23 +342,19 @@ function parsePlainRoster(text) {
       ignoredByUnit.set(unit, (ignoredByUnit.get(unit) || 0) + 1);
       continue;
     }
-    if (seen.has(id)) {
+    if (!compact && vehicles.has(id)) {
       blocked = true;
-      issues.push(`第${rowLine}行重複車號：${id}（${seen.get(id)}、${unit}），請保留正確的一筆。`);
+      issues.push(`第${rowLine}行重複車號：${id}（${vehicles.get(id).unit}、${unit}），請保留正確的一筆。`);
       continue;
     }
-    seen.set(id, unit);
-    const {additional, separated, unknownField, ...fields} = rosterVehicleFields(rest, unit, fromReport);
-    const checked = CHECKED_MARK.test(prefix);
-    if (additional) issues.push(`${id}：多於兩個人員欄位，已放入備註。`);
-    if (unknownField) issues.push(`${id}：無法辨識欄位「${unknownField}」，請核對人員或派遣狀態。`);
-    if (fromReport && !separated && fields.captain) {
-      issues.push(`${id}：舊版文字只有一個姓名，請核對車長與駕駛欄位。`);
-    } else if (fields.status === '正常派車' && (!fields.captain || !fields.driver)) {
-      issues.push(`${id}：車長或駕駛未填，請確認。`);
+    const car = readRosterVehicle(id, unit, prefix, rest, issues, {fromReport, compact});
+    if (compact) {
+      if (!mergeReportVehicle(vehicles, car, issues)) blocked = true;
+    } else {
+      vehicles.set(id, car);
     }
-    rows.push({id, unit, ...fields, checked});
   }
+  const rows = [...vehicles.values()];
   applyRosterRules(rows, rules, issues);
   for (const [name, expected] of reportedCounts) {
     const actual = rows.filter(car => car.unit === name).length;
@@ -539,7 +669,7 @@ let filter='all',pendingImport=null,editing=null,toastTimer;
 function toast(s){if($('editor').open){$('editorMessage').textContent=s;return}$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$('toast').hidden=true},3200)}function normal(c){return c.status==='正常派車'}function type(c){const k=c.id.match(/^軍([A-Z0-9]+)-/)[1];return TYPES[k]||'軍'+k}function groups(rows){return [...new Set(rows.map(c=>c.unit))].sort((a,b)=>(ORDER.includes(a)?ORDER.indexOf(a):99)-(ORDER.includes(b)?ORDER.indexOf(b):99))}function selectedRows(rows){const mode=$('statMode').value;return rows.filter(c=>mode==='all'||mode==='normal'&&normal(c)||mode==='done'&&normal(c)&&c.checked||mode==='pending'&&normal(c)&&!c.checked||mode==='other'&&c.status==='另有任務')}
 const TYPES_IN_ORDER = ['輕戰', '悍馬', '中戰', '野救'];
 const UI_KEY = 'dispatch-mobile-v92-ui';
-const settingsDefaults = {theme: 'system', fontSize: 'normal', reportDetails: 'vehicles', pinnedDate: null};
+const settingsDefaults = {theme: 'system', fontSize: 'normal', reportDetails: 'compact', pinnedDate: null};
 let preferences = {...settingsDefaults};
 try {
   const saved = JSON.parse(localStorage.getItem(UI_KEY));
@@ -577,7 +707,10 @@ function applyDisplay() {
   reportDetails.value = preferences.reportDetails;
   if (!theme.value) theme.value = settingsDefaults.theme;
   if (!font.value) font.value = settingsDefaults.fontSize;
-  if (!reportDetails.value) reportDetails.value = settingsDefaults.reportDetails;
+  if (!reportDetails.value) {
+    preferences.reportDetails = settingsDefaults.reportDetails;
+    reportDetails.value = preferences.reportDetails;
+  }
   const update = () => {
     document.documentElement.dataset.theme = theme.value === 'system'
       ? (systemTheme.matches ? 'dark' : 'light') : theme.value;
@@ -1165,6 +1298,16 @@ function rosterVehicleText(car) {
   ].filter(Boolean).join(' ');
 }
 
+function compactVehicleText(car) {
+  const escapedName = name => name.replace(/[\\、，,／/：:（）()【】\[\]]/g, '\\$&');
+  const escapedText = text => text.replaceAll('\\', '\\\\');
+  return rosterVehicleText({
+    ...car, captain: escapedName(car.captain), driver: escapedName(car.driver),
+    task: escapedText(car.task ?? '').replace(/(備註\s*)([:：])/g, '$1\\$2'),
+    note: escapedText(car.note)
+  }).replace(/\r\n?|\n/g, `\n${REPORT_CONTINUATION}`);
+}
+
 function rosterText(rows) {
   const sections = rosterGroups(rows).map(([unit, cars]) =>
     ['排組：' + unit, ...cars.map(rosterVehicleText)].join('\n'));
@@ -1239,30 +1382,35 @@ $('apply').onclick = async () => {
   toast('已套用名單');
 };
 
-function report(date, rows, pending = false) {
+function report(date, rows, {pending = false, mode = preferences.reportDetails} = {}) {
   const shown = pending ? rows.filter(filters.pending) : rows;
   const units = rosterGroups(shown);
   const orderedCars = units.flatMap(([, cars]) => cars);
   const {total, required, done} = counts(shown);
-  const withVehicles = preferences.reportDetails !== 'counts';
-  // A multiline task or note must not introduce a roster heading in the summary.
-  const singleLine = text => text.replace(/[\r\n]+/g, ' ／ ');
+  const compact = mode === 'compact';
+  const withVehicles = mode !== 'counts';
+  const roster = compact ? rosterGroups(shown.filter(car => normal(car) && !car.task)) : units;
+  const rowText = compact ? compactVehicleText : rosterVehicleText;
   const summary = (label, cars) => cars.length ? [
-    `${singleLine(label)}：${cars.length}輛`,
-    ...(withVehicles ? cars.map(car => singleLine(`${car.unit}｜${rosterVehicleText(car)}`)) : [])
+    `${reportSingleLine(label)}：${cars.length}輛`,
+    ...(withVehicles ? cars.map(car => {
+      const detail = `${car.unit}｜${rowText(car)}`;
+      return compact ? detail : reportSingleLine(detail);
+    }) : [])
   ] : [];
   return [
     `${date} 派車確認表`,
+    ...(compact ? [REPORT_COMPACT] : []),
     ...(pending ? [REPORT_PENDING_SCOPE] : []),
     `列管${total}輛 / 應派${required}輛 / 已派${done}輛 / 未確認${required - done}輛`,
     ...STATUS.slice(1).flatMap(status => summary(status, orderedCars.filter(car => car.status === status))),
     ...[...taskGroups(orderedCars)].flatMap(([task, cars]) => summary(`任務 ${task}`, cars)),
     REPORT_CREW,
-    ...units.flatMap(([unit, cars]) => {
+    ...roster.flatMap(([unit, cars]) => {
       const types = [...new Set(cars.map(type))];
       const countsByType = vehicleCounts(cars, types);
       const heading = unit + '｜' + types.map(name => name + ' ' + countsByType.get(name)).join('、');
-      return ['', heading, ...cars.map(rosterVehicleText)];
+      return ['', heading, ...cars.map(rowText)];
     })
   ].join('\n');
 }
@@ -1290,16 +1438,16 @@ async function copyText(text) {
 }
 function download(name,text,mime){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([text],{type:mime}));a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 
-function selectedReport(pending = false) {
+function selectedReport(options) {
   const saved = recordRows(state, selectedDate);
-  return (saved ? '' : '尚未建立紀錄（固定編組預覽）\n') + report(selectedDate, saved ?? activeRows(), pending);
+  return (saved ? '' : '尚未建立紀錄（固定編組預覽）\n') + report(selectedDate, saved ?? activeRows(), options);
 }
 
 $('copy').onclick = () => { if (!guardDay() && storedText !== undefined && storageProblem !== 'recovery') copyText(selectedReport()); };
-$('copyPending').onclick = () => { if (!guardDay() && storedText !== undefined && storageProblem !== 'recovery') copyText(selectedReport(true)); };
+$('copyPending').onclick = () => { if (!guardDay() && storedText !== undefined && storageProblem !== 'recovery') copyText(selectedReport({pending: true})); };
 function exportReport(full = false) {
   if (guardDay() || storedText === undefined || storageProblem === 'recovery') return;
-  const text = selectedReport();
+  const text = selectedReport(full ? {mode: 'full'} : undefined);
   const content = full ? encodeRosterReport(text, activeRows()) : text;
   const name = full ? '派車完整資料' : '派車';
   download(`${name}-${selectedDate}.txt`, '\ufeff' + content, 'text/plain;charset=utf-8');
@@ -1416,7 +1564,7 @@ function applyWaiting() {
 function offerWorker(w){if(!w)return;waitingWorker=w;versionMsg('新版本已下載，編輯完成後自動更新。');applyWaiting();}
 async function checkVersion(manual=false){if(!reg){if(manual)versionMsg('自動更新需使用 HTTPS 網站及支援 Service Worker 的瀏覽器。');return;}try{await reg.update();if(reg.waiting&&navigator.serviceWorker.controller)offerWorker(reg.waiting);else if(manual&&!updating)versionMsg('已檢查更新；如有新版將自動套用。');}catch(e){if(manual)versionMsg('目前無法連線檢查，仍可使用本機資料。');}}
 $('checkVersion').onclick=()=>checkVersion(true);
-if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V9.7｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V9.7｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V9.7｜目前環境不支援自動更新');
+if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V9.8｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V9.8｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V9.8｜目前環境不支援自動更新');
 
 window.addEventListener('focus', () => {
   refreshDate();

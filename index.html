@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#153c33"><meta name="apple-mobile-web-app-capable" content="yes"><title>每日派車管理 V9.7</title><link rel="stylesheet" href="./ui.css"></head>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#153c33"><meta name="apple-mobile-web-app-capable" content="yes"><title>每日派車管理 V9.8</title><link rel="stylesheet" href="./ui.css"></head>
 <body>
 <main>
   <aside id="storageBanner" class="storage-banner" aria-label="本機資料警告" hidden>
@@ -9,7 +9,7 @@
       <button id="recoverStorage" type="button" hidden>匯入備份</button>
     </div>
   </aside>
-  <header class="masthead"><div class="row between"><h1>每日派車</h1><span class="edition">個人版 <strong>V9.7</strong></span></div></header>
+  <header class="masthead"><div class="row between"><h1>每日派車</h1><span class="edition">個人版 <strong>V9.8</strong></span></div></header>
   <section class="date-panel" aria-label="作業日期">
     <div class="row between"><strong id="date"></strong><span id="dateHint" class="badge"></span></div>
     <div class="date-controls">
@@ -103,15 +103,15 @@
   </div>
 
   <div id="settings" data-page hidden>
-    <section class="panel"><div class="row between"><h2>程式更新</h2><strong>V9.7</strong></div><p id="versionStatus" class="notice" aria-live="polite">V9.7</p><button id="checkVersion" type="button">檢查程式更新</button>
-      <details class="changelog"><summary>版本更新紀錄</summary><p><strong>V9.7</strong> 報表的派遣狀態與任務可顯示車輛明細，並可切換為僅顯示數量。</p><p><strong>V9.6</strong> 新增全部或分排組重新核對與撤銷，將一般文字和單日完整資料分開匯出。</p><p><strong>V9.5</strong> 精簡紀錄預覽、文字匯出與複製分享的派車摘要。</p><p><strong>V9.4</strong> 正式支援「其他」與自訂排組。完整文字名單可無損重新匯入。</p><p><strong>V9.3</strong> 日期切換與跨日改為預覽，實際異動才建立紀錄。新增單日及批次刪除。</p><p><strong>V9.2</strong> 手機介面、分頁、統計圖表與顯示設定。</p><p><strong>V9.1</strong> 修正更新按鈕、驗證自動更新。</p></details>
+    <section class="panel"><div class="row between"><h2>程式更新</h2><strong>V9.8</strong></div><p id="versionStatus" class="notice" aria-live="polite">V9.8</p><button id="checkVersion" type="button">檢查程式更新</button>
+      <details class="changelog"><summary>版本更新紀錄</summary><p><strong>V9.8</strong> 預設精簡報表，並可切換完整明細版或純數量統計版。</p><p><strong>V9.7</strong> 報表的派遣狀態與任務可顯示車輛明細，並可切換為僅顯示數量。</p><p><strong>V9.6</strong> 新增全部或分排組重新核對與撤銷，將一般文字和單日完整資料分開匯出。</p><p><strong>V9.5</strong> 精簡紀錄預覽、文字匯出與複製分享的派車摘要。</p><p><strong>V9.4</strong> 正式支援「其他」與自訂排組。完整文字名單可無損重新匯入。</p><p><strong>V9.3</strong> 日期切換與跨日改為預覽，實際異動才建立紀錄。新增單日及批次刪除。</p><p><strong>V9.2</strong> 手機介面、分頁、統計圖表與顯示設定。</p><p><strong>V9.1</strong> 修正更新按鈕、驗證自動更新。</p></details>
     </section>
     <section class="panel">
       <h2>顯示</h2>
       <div class="field-grid">
         <label>顯示模式<select id="theme"><option value="system">跟隨系統</option><option value="light">淺色</option><option value="dark">深色</option></select></label>
         <label>字體大小<select id="fontSize"><option value="normal">一般</option><option value="large">大字體</option></select></label>
-        <label>報表明細<select id="reportDetails"><option value="vehicles">數量＋車輛明細</option><option value="counts">僅顯示數量</option></select></label>
+        <label>報表模式<select id="reportDetails"><option value="compact">精簡明細版</option><option value="full">完整明細版</option><option value="counts">純數量統計版</option></select></label>
       </div>
     </section>
     <section class="panel"><h2>本機資料</h2><p id="storage" class="notice muted"></p><div class="row"><button id="backup" type="button">下載完整備份</button><button id="restore" type="button">匯入備份</button><input id="backupFile" type="file" accept=".json,application/json" hidden><button id="reset" class="danger" type="button">重置所選日期</button></div></section>
