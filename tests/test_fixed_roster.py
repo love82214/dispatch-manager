@@ -164,6 +164,20 @@ class FragmentImport(BrowserCase):
             expect(page.locator('#apply')).to_be_disabled()
             self.assertEqual(stored_text(page), FIXTURE_TEXT)
 
+    def test_explicit_fragment_merge_cannot_replace_even_a_complete_archive(self):
+        car = vehicle('軍2-00001', '保', status='待命', task='')
+        with self.app(seed=json.dumps(dict(FIXTURE, rows=[car]))) as (page, _):
+            navigate(page, 'records')
+            archive = get_download(page, '#exportFull')[1].decode('utf-8-sig')
+        with self.app(seed=FIXTURE_TEXT) as (page, _):
+            show_import(page, archive)
+            expect(page.locator('#importMode')).to_have_value('today')
+            page.locator('#parseFragment').click()
+            expect(page.locator('#importMode')).to_have_value('merge')
+            expect(page.locator('#importMode option[value="today"]')).to_be_disabled()
+            apply_import(page)
+            self.assertEqual(persisted(page)['rows'], [*FIXTURE['rows'], car])
+
     def test_keep_or_clear_missing_fields_and_reset_only_imported_checks(self):
         old = vehicle('軍2-00000', '保', task='虛構既有任務', status='不派', checked=True)
         seed = dict(FIXTURE, rows=[old, *FIXTURE['rows']])
@@ -312,6 +326,15 @@ class FixedRoster(BrowserCase):
             self.assertEqual(saved['history'][YESTERDAY], FIXTURE['history'][YESTERDAY])
             self.assertEqual(saved['rows'], result['rows'])
             expect(page.locator('#workDate')).to_have_value(YESTERDAY)
+            edit_fixed(page, known['id'])
+            page.locator('#eFixed').check()
+            confirmation = []
+            page.once('dialog', lambda dialog: (confirmation.append(dialog.message), dialog.accept()))
+            page.locator('#deleteCar').click()
+            expect(page.locator('#editor')).to_be_hidden()
+            self.assertIn(TODAY, confirmation[0])
+            self.assertEqual(persisted(page)['rows'], [])
+            self.assertEqual(persisted(page)['history'], saved['history'])
 
     def test_copy_export_restore_and_reject_damaged_file(self):
         original = dict(FIXTURE['base'][0], rule={'mon': '虛構週一', 'week': '虛構平日'},

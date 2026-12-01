@@ -8,7 +8,7 @@
 - **修正** 辨識新舊排組、部分報表、任務分類及不明狀態。新增固定名單獨立編輯、差異預覽、匯出還原、日期套用及撤銷。
 - **根因** 完整報表與普通名單使用不同的排組格式辨識，片段落入普通解析器時會遺失分類與排組資訊。固定名單原先依附於每日編輯與匯入。
 - **影響範圍** 文字匯入、固定名單、各日期名單及本機備份。原資料鍵、CSP、Web Locks 與日期隔離沿用既有機制。
-- **測試** 本機回歸及版本工具共 79 項通過。Release gate 驗證 JavaScript、HTML、CSS、Chromium 和 WebKit，涵蓋新舊匯入、固定名單隔離、差異、撤銷、V10.1 升級及離線使用。
+- **測試** 本機回歸及版本工具共 80 項通過。Release gate 驗證 JavaScript、HTML、CSS、Chromium 和 WebKit，涵蓋新舊匯入、固定名單隔離、差異、撤銷、V10.1 升級及離線使用。
 - **提交** [v10.2](https://github.com/love82214/dispatch-manager/tree/v10.2)
 - **尚未實機驗證** 實體 iPhone 的 Safari、主畫面 PWA、Safe Area、剪貼簿與 Web Locks 尚待實機驗證。
 

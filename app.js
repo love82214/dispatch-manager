@@ -518,7 +518,7 @@ function fragmentVehicle(line) {
 function parse(text, choices = {}, forceFragment = false, targetRows = []) {
   const source = normalizeRosterText(text);
   const snapshot = readRosterReport(source);
-  if (snapshot) return snapshot;
+  if (snapshot) return forceFragment && snapshot.snapshot ? {...snapshot, fragment: true} : snapshot;
   // Initialization uses an empty, generic roster before preferences are loaded.
   if (!source) return parsePlainRoster(source);
   const knownTasks = [...taskGroups(reportChoiceRows()).keys()];
@@ -2057,8 +2057,9 @@ $('deleteCar').onclick = async () => {
   const permanent = $('eFixed').checked;
   const id = editing;
   if (editingFixed) {
-    if (!confirm(permanent ? `從固定名單及今日紀錄移除 ${id}？` : `從固定名單移除 ${id}？`)) return;
-    if (await changeFixedRoster(base => base.filter(car => car.id !== id), {sync: permanent})) finishFixedEdit();
+    const today = dateNow();
+    if (!confirm(permanent ? `從固定名單及 ${today} 的紀錄移除 ${id}？` : `從固定名單移除 ${id}？`)) return;
+    if (await changeFixedRoster(base => base.filter(car => car.id !== id), {sync: permanent, today})) finishFixedEdit();
     return;
   }
   const date = selectedDate;
