@@ -10,6 +10,7 @@ const idNorm=s=>String(s).normalize('NFKC').toUpperCase().replace(/[－—–−
 const raw=``;
 const UNCONFIRMED_UNIT = '待確認';
 const ROSTER_VERSION_LINE = '【派車管理完整名單 v1】';
+const FIXED_VERSION_LINE = '【派車管理固定名單 v1】';
 const ROSTER_DATA_LINE = '【原始欄位・供重新匯入】';
 const VEHICLE_ID = /軍\s*[A-Za-z0-9Ａ-Ｚａ-ｚ０-９]+\s*[-－—–−]\s*[0-9０-９]+/u;
 const LINE_DECORATION = /^[🔵🟢🔶●◆■#*•\s]+/u;
@@ -47,8 +48,10 @@ function rosterChecksum(text) {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-function encodeRosterReport(text, rows) {
-  const body = normalizeRosterText(text).replace('\n', '\n' + ROSTER_VERSION_LINE + '\n');
+function encodeRosterReport(text, rows, marker = ROSTER_VERSION_LINE) {
+  const source = normalizeRosterText(text);
+  const [title, ...lines] = source.split('\n');
+  const body = [title, marker, ...lines].join('\n');
   const fields = JSON.stringify(rows);
   return [body, '', ROSTER_DATA_LINE, rosterChecksum(body + '\n' + fields), fields].join('\n');
 }
@@ -60,9 +63,9 @@ function rejectedRoster(issue) {
 function readRosterReport(text) {
   const separator = '\n\n' + ROSTER_DATA_LINE + '\n';
   const at = text.lastIndexOf(separator);
-  const hasHeader = text.split('\n', 3).includes(ROSTER_VERSION_LINE);
-  if (!hasHeader && at < 0) return null;
-  if (!hasHeader || at < 0) return rejectedRoster('完整文字名單不完整。請重新複製或匯出整份名單。');
+  const marker = text.split('\n', 3).find(line => [ROSTER_VERSION_LINE, FIXED_VERSION_LINE].includes(line));
+  if (!marker && at < 0) return null;
+  if (!marker || at < 0) return rejectedRoster('完整文字名單不完整。請重新複製或匯出整份名單。');
   const payload = text.slice(at + separator.length);
   const split = payload.indexOf('\n');
   const fields = payload.slice(split + 1);
@@ -72,7 +75,7 @@ function readRosterReport(text) {
   try {
     const rows = JSON.parse(fields);
     if (validRows(rows)) {
-      return {rows, issues: [], ignored: [], snapshot: true};
+      return {rows, issues: [], ignored: [], snapshot: true, fixedSnapshot: marker === FIXED_VERSION_LINE};
     }
   } catch {
     // The original data block is never used as a partial roster.
@@ -138,7 +141,7 @@ function rosterVehicleFields(text, unit, fromReport) {
   return {captain, driver, status, ...fields, explicitStatus: Boolean(label), additional: additional.length, separated, unknownField};
 }
 
-function readRosterVehicle(id, unit, prefix, text, issues, {fromReport, compact, strict, classified}) {
+function readRosterVehicle(id, unit, prefix, text, issues, {fromReport, compact, strict, classified, inferEmptyUnit = true}) {
   // Hide escaped punctuation while reading the inline fields, then restore their literal values.
   const literals = [];
   const input = compact ? text.replace(REPORT_LITERAL, (_, literal) => `\0${literals.push(literal ?? '\0') - 1}\0`) : text;
@@ -155,10 +158,8 @@ function readRosterVehicle(id, unit, prefix, text, issues, {fromReport, compact,
   }
   if (fromReport && !separated && fields.captain) {
     issues.push(`${id}：舊版文字只有一個姓名，請核對車長與駕駛欄位。`);
-  } else if (!strict && fields.status === '正常派車' && (!fields.captain || !fields.driver)) {
-    issues.push(`${id}：車長或駕駛未填，請確認。`);
   }
-  if (!fromReport && !explicitStatus && unit !== '空車') delete fields.status;
+  if (!fromReport && !explicitStatus && (!inferEmptyUnit || unit !== '空車')) delete fields.status;
   return {id, unit, ...fields, ...(prefix.trim() ? {checked: CHECKED_MARK.test(prefix)} : {})};
 }
 
@@ -502,32 +503,54 @@ function readLegacyGroupedReport(lines, crewLine) {
   return parsed;
 }
 
-function parse(text, choices) {
+function fragmentVehicle(line) {
+  const vehicle = line.match(VEHICLE_ID);
+  if (!vehicle) return null;
+  const prefix = rosterVehiclePrefix(line, vehicle.index);
+  if (!ROW_PREFIX.test(prefix)) return null;
+  const details = line.slice(vehicle.index + vehicle[0].length).replace(/^[:：\s]+/, '');
+  const people = details.split(FIELD_MARKERS)[0];
+  const loose = people.search(MARKED_STATUS) >= 0 || PLAIN_STATUS.test(people) ||
+    (people && !people.startsWith('（未確認）') && !/[:：、，,／/\\]/u.test(people));
+  return {id: idNorm(vehicle[0]), prefix, details, loose};
+}
+
+function parse(text, choices = {}, forceFragment = false, targetRows = []) {
   const source = normalizeRosterText(text);
   const snapshot = readRosterReport(source);
-  if (snapshot) return snapshot;
+  if (snapshot) return forceFragment && snapshot.snapshot ? {...snapshot, fragment: true} : snapshot;
   // Initialization uses an empty, generic roster before preferences are loaded.
   if (!source) return parsePlainRoster(source);
   const knownTasks = [...taskGroups(reportChoiceRows()).keys()];
-  const existing = new Map(activeRows().map(car => [car.id, car]));
-  const modern = DispatchReport.read(source, {
+  const existing = new Map(targetRows.map(car => [car.id, car]));
+  const options = {
     normalizeId: idNorm, statuses: STATUS, tasks: knownTasks, choices,
     getType: car => typeInfo(existing.get(car.id) ?? car)
-  });
+  };
+  const modern = !forceFragment && DispatchReport.read(source, options);
   if (modern) return modern;
-  const legacy = parsePlainRoster(source);
-  legacy.rows = legacy.rows.map(car => Object.fromEntries(Object.entries(car)
+  const lines = source.split('\n');
+  const legacyComplete = lines.some(line => REPORT_TITLE.test(line.trim())) &&
+    lines.some(line => REPORT_CREW_LINE.test(line.trim())) && reportTotal(lines) !== null &&
+    lines.some(line => REPORT_ROW_START.test(line.trim()) || summaryVehicle(line.trim()));
+  const fragment = (forceFragment || !legacyComplete) && DispatchReport.readFragment(source, {
+    ...options, force: forceFragment,
+    unitHeading: line => rosterUnitHeading(line, false, line.match(GROUP_STATISTICS)),
+    legacyRow: fragmentVehicle, applyRules: applyRosterRules,
+    legacyFields: (details, id, unit, prefix, issues) =>
+      readRosterVehicle(id, unit, prefix, details, issues, {fromReport: false, inferEmptyUnit: false})
+  });
+  const parsed = fragment || parsePlainRoster(source);
+  if (legacyComplete) parsed.complete = true;
+  if (!fragment) parsed.rows = parsed.rows.map(car => Object.fromEntries(Object.entries(car)
     .filter(([field, value]) => !['captain', 'driver', 'note', 'task'].includes(field) || value !== '')));
-  if (legacy.rows.length) {
-    const gaps = DispatchReport.importGaps(legacy.rows);
-    legacy.needsChecks = gaps.needsChecks;
-    legacy.issues.push(gaps.message);
-    if (legacy.rows.some(car => car.status === undefined)) {
-      legacy.needsStatuses = true;
-      legacy.issues.push('部分車輛未註明派遣狀態。可沿用本機狀態、為新車選擇正常派車，或逐車指定。');
-    }
+  if (parsed.rows.length) {
+    const gaps = DispatchReport.importGaps(parsed.rows);
+    parsed.needsChecks = gaps.needsChecks;
+    parsed.issues.push(gaps.message);
+    parsed.needsStatuses = parsed.rows.some(car => car.status === undefined);
   }
-  return legacy;
+  return parsed;
 }
 function fixed(rows){return rows.map(c=>({...c,checked:false}))}function dayRows(base,date){return fixed(base).map(c=>({...c,captain:c.rule?(dow(date)===1?c.rule.mon:dow(date)>=2&&dow(date)<=5?c.rule.week:'待確認'):c.captain}))}
 function initial() {
@@ -548,6 +571,8 @@ function validState(data) {
   return data && data.version === 5 && validDate(data.date) && validRows(data.base) &&
     validRows(data.rows) && data.history && typeof data.history === 'object' && !Array.isArray(data.history) &&
     (data.taskCatalogue === undefined || TaskCatalogue.valid(data.taskCatalogue, STATUS)) &&
+    (data.fixedUndo === undefined || (data.fixedUndo && validRows(data.fixedUndo.rows) &&
+      typeof data.fixedUndo.expected === 'string' && /^[0-9a-f]{64}$/u.test(data.fixedUndo.expected))) &&
     Object.entries(data.history).every(([date, rows]) => validDate(date) && validRows(rows));
 }
 function migrate(s){if(s.lastUpdate&&!s.updateByDate){s.updateByDate={[s.lastUpdate.date||s.date]:{...s.lastUpdate,date:s.lastUpdate.date||s.date}}}for(const rows of [s.base,s.rows,...Object.values(s.history)])for(const c of rows){if(c.task===undefined){c.task=''}}return s}
@@ -591,6 +616,9 @@ function showStorageStatus() {
   $('storage').textContent = message || '資料保存在此瀏覽器。';
   renderDateSelection();
   renderReviewControls();
+  if (pendingImport) updateImportAction();
+  if ($('fixedSettings').open) $('undoFixed').disabled = !state.fixedUndo || !canWrite();
+  if ($('fixedApplyDialog').open) renderFixedDatePlan();
 }
 
 function setStorageProblem(problem) {
@@ -606,10 +634,18 @@ function canWrite(restore = false) {
   return !storageProblem || storageProblem === 'failure' || (restore && storageProblem === 'recovery');
 }
 
-async function storageViewName(text) {
+async function storageDigest(text) {
   const input = new TextEncoder().encode(text === null ? 'absent' : 'present:' + text);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', input));
-  return STORAGE_VIEW_PREFIX + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function storageViewName(text) {
+  return STORAGE_VIEW_PREFIX + await storageDigest(text);
+}
+
+function fixedDigest(rows) {
+  return storageDigest(JSON.stringify(rows.map(car => ({...car, task: car.task ?? ''}))));
 }
 
 function holdStorageView(name) {
@@ -655,7 +691,9 @@ async function openStorageView() {
   }
 }
 
-async function commitChange(change, {restore = false, preserveStoredFields = false} = {}) {
+async function commitChange(change, {
+  restore = false, preserveStoredFields = false, trackTasks = !preserveStoredFields, trackFixed = false
+} = {}) {
   if (writing || !canWrite(restore)) return false;
   if (!navigator.locks) {
     if (storageProblem === 'recovery') toast(storageMessages.unsupported);
@@ -682,10 +720,14 @@ async function commitChange(change, {restore = false, preserveStoredFields = fal
       }
       // Checked-only actions preserve even unmigrated fields in legacy records.
       const original = preserveStoredFields && storedText !== null ? JSON.parse(storedText) : clone(state);
-      const beforeTasks = !restore && !preserveStoredFields ? taskEntries(original) : null;
+      const beforeTasks = !restore && trackTasks ? taskEntries(original) : null;
+      const beforeFixed = trackFixed ? JSON.stringify(original.base) : null;
       const storedTasks = original.taskCatalogue;
-      const draft = change(original);
+      const draft = await change(original);
       if (draft === null) return false;
+      if (trackFixed && JSON.stringify(draft.base) !== beforeFixed) {
+        draft.fixedUndo = {rows: JSON.parse(beforeFixed), expected: await fixedDigest(draft.base)};
+      }
       if (beforeTasks && draft.taskCatalogue === storedTasks &&
           !TaskCatalogue.sameNames(beforeTasks, taskEntries(draft))) {
         draft.taskCatalogue = TaskCatalogue.collect(beforeTasks, taskRows(draft), STATUS);
@@ -773,7 +815,7 @@ function putRecord(draft, date, rows) {
   return draft;
 }
 
-async function changeRecord(date, update, {todayOnly = false, existingOnly = false} = {}) {
+async function changeRecord(date, update, {todayOnly = false, existingOnly = false, trackFixed = false, preserveStoredFields = false} = {}) {
   const requireToday = followingToday || todayOnly;
   let dayChanged = false;
   const saved = await commitChange(draft => {
@@ -785,7 +827,7 @@ async function changeRecord(date, update, {todayOnly = false, existingOnly = fal
     if (existingOnly && !savedRows) return null;
     const rows = update(savedRows ?? dayRows(draft.base, date), draft);
     return rows === null ? null : putRecord(draft, date, rows);
-  });
+  }, {trackFixed, preserveStoredFields, trackTasks: true});
   if (dayChanged) {
     refreshDate();
     toast('日期已跨日，請確認作業日期後再操作。');
@@ -793,18 +835,23 @@ async function changeRecord(date, update, {todayOnly = false, existingOnly = fal
   return saved;
 }
 
-function clearCopyFallback() {
-  const fallback = $('copyFallback');
+function clearCopyFallback(fallback = $('copyFallback')) {
   fallback.hidden = true;
   fallback.value = '';
 }
 
-function clearDrafts() {
-  if ($('editor').open) $('editor').close();
+function clearDrafts({all = false} = {}) {
+  if (!$('editor').open || !editingFixed || all) {
+    if ($('editor').open) $('editor').close();
+    editing = null;
+  }
   if ($('reviewDialog').open) $('reviewDialog').close();
-  editing = null;
-  clearImportPreview();
-  $('source').value = '';
+  if (all || importTarget === 'daily') {
+    clearImportPreview();
+    $('source').value = '';
+  }
+  importDrafts.daily = '';
+  if (all) importDrafts.fixed = '';
   clearCopyFallback();
   previewDate = '';
 }
@@ -846,7 +893,7 @@ function guardDay() {
   return true;
 }
 
-let filter='all',pendingImport=null,editing=null,toastTimer;
+let filter='all',pendingImport=null,editing=null,editingFixed=false,toastTimer;
 function toast(s){if($('editor').open){$('editorMessage').textContent=s;return}$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$('toast').hidden=true},3200)}
 function normal(car) {
   return car.status === '正常派車';
@@ -956,6 +1003,7 @@ function showPage(view) {
   active.removeAttribute('aria-current');
   $('navigation').querySelector('[data-view="' + view + '"]').setAttribute('aria-current', 'page');
   selectedView = view;
+  if (view === 'dispatch') selectImportTarget('daily');
   if (view === 'settings') updateNotificationState();
   window.scrollTo(0, 0);
 }
@@ -1016,8 +1064,8 @@ function setEditorTypes(override, keepSelection = false) {
   const field = $('eType');
   const choice = keepSelection ? field.value : override?.code ?? '';
   const id = idNorm($('eId').value);
-  const catalog = vehicleCatalogue();
-  const types = usedTypes(activeRows(), catalog);
+  const catalog = vehicleCatalogue(editingFixed ? dateNow() : selectedDate);
+  const types = usedTypes(editorRows(), catalog);
   const automatic = valid(id) && !excluded(id) ? typeInfo({id}, catalog) : null;
   if (automatic && !types.has(automatic.code)) types.set(automatic.code, automatic.name);
   if (override && !types.has(override.code)) types.set(override.code, override.name);
@@ -1143,7 +1191,7 @@ function render() {
   task.replaceChildren(new Option('全部任務', ''), new Option('無指定任務', taskValue('')),
     ...usedTasks.map(([name]) => new Option(name, taskValue(name))));
   if ([...task.options].some(option => option.value === previousTask)) task.value = previousTask;
-  $('unitOptions').innerHTML = [...new Set([...ORDER, ...units])].map(u => `<option value="${esc(u)}">`).join('');
+  $('unitOptions').innerHTML = [...new Set([...ORDER, ...units, ...groups(state.base)])].map(u => `<option value="${esc(u)}">`).join('');
   renderDateControls();
   renderOverview(rows, units);
   renderStats();
@@ -1152,6 +1200,7 @@ function render() {
   if ($('reportSettings').open) renderReportSettings();
   if ($('vehicleSettings').open) renderVehicleSettings();
   if ($('taskSettings').open) renderTaskSettings();
+  if ($('fixedSettings').open) renderFixedSettings();
   showStorageStatus();
 }
 
@@ -1870,13 +1919,18 @@ async function changeCheck(id, checked) {
   });
   render();
 }
-function edit(id) {
-  if (guardDay() || !canWrite()) return;
+function editorRows() {
+  return editingFixed ? state.base : activeRows();
+}
+
+function edit(id, target = 'daily') {
+  if (!canWrite() || (target === 'daily' && guardDay())) return;
+  editingFixed = target === 'fixed';
   editing = id;
   $('editorMessage').textContent = '';
-  const car = activeRows().find(c => c.id === id) ||
-    {id: '', unit: $('unit').value || '保', status: '正常派車', captain: '', driver: '', note: ''};
-  $('editTitle').textContent = (id ? '修改 ' + id : '新增車輛') + '｜' + selectedDate;
+  const car = editorRows().find(c => c.id === id) ||
+    {id: '', unit: (!editingFixed && $('unit').value) || '保', status: '正常派車', captain: '', driver: '', note: ''};
+  $('editTitle').textContent = (id ? '修改 ' + id : '新增車輛') + '｜' + (editingFixed ? '固定名單' : selectedDate);
   for (const [key, value] of Object.entries({
     eId: car.id, eUnit: unitName(car.unit), eStatus: car.status,
     eCaptain: car.captain, eDriver: car.driver, eTask: car.note
@@ -1884,9 +1938,13 @@ function edit(id) {
   setEditorTypes(car.vehicleType);
   renderEditorTasks(car.task ?? '');
   $('eFixed').checked = false;
-  $('eFixed').disabled = selectedDate !== dateNow();
+  $('eFixed').disabled = !editingFixed && selectedDate !== dateNow();
+  $('eFixedLabel').textContent = editingFixed ? '同步更新今日這輛車' : '同步更新固定名單（隔日仍保留）';
+  $('eEditHint').textContent = editingFixed
+    ? '先儲存到固定名單。同步今日時，此車的今日欄位會按固定名單更新。'
+    : '異動後需重新確認。';
   $('deleteCar').hidden = !id;
-  $('restoreCar').hidden = !id || !recordRows(state, selectedDate) || !state.base.some(c => c.id === id);
+  $('restoreCar').hidden = editingFixed || !id || !recordRows(state, selectedDate) || !state.base.some(c => c.id === id);
   $('editor').showModal();
 }
 
@@ -1897,7 +1955,7 @@ function sameCarDetails(old, car) {
     old.vehicleType?.code === car.vehicleType?.code && old.vehicleType?.name === car.vehicleType?.name;
 }
 
-function merge(old,rows){const m=new Map(old.map(c=>[c.id,c]));for(const c of rows)m.set(c.id,c);return [...m.values()]}
+const merge = RosterChanges.merge;
 $('eTaskChoice').onchange = () => {
   $('eTaskCustom').hidden = $('eTaskChoice').value !== 'custom';
 };
@@ -1916,17 +1974,17 @@ $('newCar').onclick = () => edit(null);
 $('closeEditor').onclick = () => $('editor').close();
 $('editForm').onsubmit = async event => {
   event.preventDefault();
-  if (guardDay() || !canWrite()) return;
+  if (!canWrite() || (!editingFixed && guardDay())) return;
   const id = idNorm($('eId').value);
   const date = selectedDate;
-  const rows = activeRows();
+  const rows = editorRows();
   const fixedEdit = $('eFixed').checked;
   if (!valid(id) || excluded(id)) {
     toast('車號格式錯誤，或為已排除的軍9');
     return;
   }
   if (rows.some(c => c.id === id && id !== editing) ||
-      (fixedEdit && state.base.some(c => c.id === id && id !== editing))) {
+      (!editingFixed && fixedEdit && state.base.some(c => c.id === id && id !== editing))) {
     toast('車號已存在');
     return;
   }
@@ -1956,6 +2014,16 @@ $('editForm').onsubmit = async event => {
       ? old.vehicleType : {code: typeCode, name: $('eType').selectedOptions[0].textContent};
   }
   const editingId = editing;
+  const replaceCar = (cars, replacement) => editingId && editingId !== replacement.id
+    ? cars.map(item => item.id === editingId ? replacement : item) : merge(cars, [replacement]);
+  if (editingFixed) {
+    const updated = {...old, ...car};
+    if (old?.captain !== car.captain) delete updated.rule;
+    if (!car.vehicleType) delete updated.vehicleType;
+    if (!await changeFixedRoster(base => replaceCar(base, updated), {sync: fixedEdit})) return;
+    finishFixedEdit();
+    return;
+  }
   const oldBase = state.base.find(item => item.id === editingId);
   const baseCar = fixedEdit ? {...car, unit: oldBase && unitName(oldBase.unit) === unit ? oldBase.unit : unit} : null;
   if (baseCar?.rule && old?.captain !== car.captain) delete baseCar.rule;
@@ -1967,7 +2035,7 @@ $('editForm').onsubmit = async event => {
   if (!await changeRecord(date, (daily, draft) => {
     if (baseCar) draft.base = merge(draft.base.filter(c => c.id !== editingId), [baseCar]);
     return old ? daily.map(c => c.id === editingId ? car : c) : [...daily, car];
-  }, {todayOnly: fixedEdit})) return;
+  }, {todayOnly: fixedEdit, trackFixed: fixedEdit, preserveStoredFields: fixedEdit})) return;
   $('editor').close();
   render();
   toast('已儲存異動');
@@ -1985,15 +2053,21 @@ $('restoreCar').onclick = async () => {
 };
 
 $('deleteCar').onclick = async () => {
-  if (guardDay() || !canWrite()) return;
+  if (!canWrite() || (!editingFixed && guardDay())) return;
   const permanent = $('eFixed').checked;
   const id = editing;
+  if (editingFixed) {
+    const today = dateNow();
+    if (!confirm(permanent ? `從固定名單及 ${today} 的紀錄移除 ${id}？` : `從固定名單移除 ${id}？`)) return;
+    if (await changeFixedRoster(base => base.filter(car => car.id !== id), {sync: permanent, today})) finishFixedEdit();
+    return;
+  }
   const date = selectedDate;
   if (!confirm(permanent ? `從固定名單及 ${date} 刪除？` : `只從 ${date} 刪除？`)) return;
   if (!await changeRecord(date, (daily, draft) => {
     if (permanent) draft.base = draft.base.filter(c => c.id !== id);
     return daily.filter(c => c.id !== id);
-  }, {todayOnly: permanent})) return;
+  }, {todayOnly: permanent, trackFixed: permanent, preserveStoredFields: permanent})) return;
   $('editor').close();
   render();
 };
@@ -2004,7 +2078,7 @@ $('filters').onclick = event => {
 $('search').oninput = renderList;
 $('unit').onchange = $('typeFilter').onchange = $('taskFilter').onchange = renderList;
 $('statMode').onchange = renderStats;
-$('eId').oninput = () => setEditorTypes(activeRows().find(car => car.id === editing)?.vehicleType, true);
+$('eId').oninput = () => setEditorTypes(editorRows().find(car => car.id === editing)?.vehicleType, true);
 
 function rosterGroups(rows) {
   const byUnit = new Map();
@@ -2035,189 +2109,523 @@ function rosterText(rows) {
   return sections.join('\n\n');
 }
 
+let importTarget = 'daily';
+const importDrafts = {daily: '', fixed: ''};
+let importStatusChoices = new Map();
+let importModeChosen = false;
+let importingFragment = false;
+let restoringFixedFile = false;
+
+function setImportModes(parsed = pendingImport) {
+  const field = $('importMode');
+  const mergingOnly = parsed && (parsed.fragment || parsed.rows.some(car => car.unit === UNCONFIRMED_UNIT));
+  const previous = field.value;
+  const replace = importTarget === 'fixed' ? 'replace' : 'today';
+  const options = importTarget === 'fixed'
+    ? ['合併固定名單', '完整更換固定名單']
+    : ['合併至所選日期', '完整更換所選日期名單'];
+  field.replaceChildren(new Option(options[0], 'merge'), new Option(options[1], replace));
+  field.options[1].disabled = Boolean(mergingOnly);
+  const defaultMode = parsed?.snapshot || parsed?.declared || parsed?.complete;
+  field.value = mergingOnly ? 'merge' : importModeChosen ? previous :
+    importTarget === 'daily' && defaultMode ? replace : 'merge';
+  if (!field.value) field.value = 'merge';
+}
+
+function selectImportTarget(target) {
+  if (target === importTarget) return;
+  importDrafts[importTarget] = $('source').value;
+  importTarget = target;
+  const slot = $(target === 'fixed' ? 'fixedImportSlot' : 'dailyImportSlot');
+  slot.append($('importPanel'));
+  $('importPanel').querySelector('summary').textContent = target === 'fixed' ? '匯入固定名單' : '匯入名單';
+  $('importSyncChoice').hidden = target !== 'fixed';
+  $('importSyncToday').checked = false;
+  $('source').value = importDrafts[target];
+  importDrafts[target] = '';
+  restoringFixedFile = false;
+  importModeChosen = false;
+  clearImportPreview();
+  setImportModes();
+}
+
 function clearImportPreview() {
   $('preview').hidden = true;
   $('apply').disabled = true;
   pendingImport = null;
+  importStatusChoices = new Map();
 }
 
-$('sample').onclick = () => {
-  $('source').value = rosterText(state.base);
-  clearImportPreview();
-};
-$('source').oninput = clearImportPreview;
+function importTargetRows() {
+  return importTarget === 'fixed' ? state.base : activeRows();
+}
 
-function showImportPreview(choices = {}, checkPolicy = '') {
-  const parsed = parse($('source').value, choices);
+function showImportPreview(choices = {}, initial = false) {
+  if (initial) {
+    importStatusChoices = new Map();
+    $('onlyImportProblems').checked = true;
+    $('importCheckPolicy').value = 'keep';
+    $('importFieldPolicy').value = 'keep';
+    $('importWarning').open = false;
+    $('importVehicles').open = false;
+  }
+  let parsed = parse($('source').value, choices, importingFragment, importTargetRows());
+  if (parsed.fixedSnapshot && importTarget !== 'fixed') {
+    parsed = rejectedRoster('這是固定名單檔，請在設定的固定名單管理中還原。');
+  } else if (restoringFixedFile && !parsed.fixedSnapshot && !parsed.blocked) {
+    parsed = rejectedRoster('檔案缺少固定名單標記。文字名單可使用貼上辨識。');
+  }
   pendingImport = parsed;
-  const review = parsed.rows.filter(car => car.unit === UNCONFIRMED_UNIT).length;
-  const reservedTasks = [...new Set(parsed.rows.map(car => car.task)
-    .filter(task => task && TaskCatalogue.reserved(task, STATUS)))];
-  const warnings = [
-    parsed.blocked ? '無法套用，請修正名單後重新辨識。' : '',
-    review ? `${review} 輛排組待確認，請核對下方預覽。` : '',
-    reservedTasks.length ? `任務「${reservedTasks.join('、')}」與派遣狀態或保留選項同名。紀錄仍可保留，常用選項維持停用。` : '',
-    ...parsed.issues
-  ].filter(Boolean);
-  $('importWarning').textContent = warnings.join('\n');
-  $('importWarning').hidden = !warnings.length;
-  $('parseResult').textContent = [
-    `辨識 ${parsed.rows.length} 輛｜排除軍9 ${parsed.ignored.length} 輛`,
-    ...rosterGroups(parsed.rows).map(([unit, cars]) => `${unit}：${cars.length} 輛`),
-    parsed.ignored.length ? '排除：' + parsed.ignored.join('、') : '',
-    '', rosterText(parsed.rows)
-  ].join('\n').trim();
+  if (restoringFixedFile && parsed.fixedSnapshot) {
+    $('importMode').value = 'replace';
+    importModeChosen = true;
+  }
+  setImportModes();
   $('importCategories').hidden = !parsed.ambiguous?.length;
   $('importCategories').innerHTML = (parsed.ambiguous ?? []).map(({index, name, count, options}) =>
-    `<label>第 ${index + 1} 個分類・${esc(name)}（${count} 輛）
+    `<label>第 ${index + 1} 個分類・${esc(name)}${count === null ? '' : `（${count} 輛）`}
       <select data-category="${index}"><option value="">請確認分類</option>${typeOptions(new Map(options))}</select>
     </label>`).join('');
-  for (const field of $('importCategories').querySelectorAll('select')) {
-    field.value = choices[field.dataset.category] ?? '';
-  }
-  $('importCheckPolicy').parentElement.hidden = !parsed.needsChecks;
-  $('importCheckPolicy').value = parsed.needsChecks ? checkPolicy : '';
-  renderImportStatuses();
-  updateImportAction();
+  for (const field of $('importCategories').querySelectorAll('select')) field.value = choices[field.dataset.category] ?? '';
+  $('importCheckPolicy').parentElement.hidden = importTarget === 'fixed' || !parsed.rows.length;
+  $('importFieldPolicy').parentElement.hidden = parsed.snapshot || !parsed.rows.length;
+  $('importStatusReview').hidden = !parsed.needsStatuses || parsed.awaitingCategory;
   $('preview').hidden = false;
+  updateImportAction();
 }
 
-function importStatuses() {
-  return new Map([...$('importStatuses').querySelectorAll('select')].map(field => [field.dataset.vehicle, field.value]));
+function rowsWithMissingStatus() {
+  return pendingImport?.rows.filter(car => car.status === undefined) ?? [];
 }
 
-function renderImportStatuses(choices = new Map()) {
-  const rows = pendingImport?.needsStatuses ? pendingImport.rows.filter(car => car.status === undefined) : [];
-  $('importStatusReview').hidden = !rows.length;
-  const fixedRows = $('importMode').value === 'today' ? null : state.base;
-  const daily = new Map(activeRows().map(car => [car.id, car.status]));
-  const base = new Map(fixedRows?.map(car => [car.id, car.status]));
-  $('importStatuses').innerHTML = rows.map(car => {
-    const previous = daily.get(car.id);
-    const previousFixed = base.get(car.id);
-    const keep = previous && (!fixedRows || previousFixed);
-    const label = fixedRows ? `沿用日期的${previous}及固定編組的${previousFixed}` : '沿用本機・' + previous;
-    const options = new Map([...(keep ? [['keep', label]] : []), ...STATUS.map(status => [status, status])]);
-    const newVehicle = !previous && !previousFixed;
-    const labelText = car.task ? `${car.id}・${esc(car.task)}` : car.id;
-    return `<label>${labelText}<select data-vehicle="${car.id}" ${newVehicle ? 'data-new-vehicle' : ''}>
-      <option value="">請指定派遣狀態</option>${typeOptions(options)}
-    </select></label>`;
-  }).join('');
-  for (const field of $('importStatuses').querySelectorAll('select')) {
-    const saved = choices.get(field.dataset.vehicle);
-    if ([...field.options].some(option => option.value === saved)) field.value = saved;
-  }
-  $('keepImportStatuses').disabled = !$('importStatuses').querySelector('option[value="keep"]');
-  $('normalNewImportStatuses').hidden = Boolean(pendingImport?.declared) ||
-    !$('importStatuses').querySelector('[data-new-vehicle]');
-}
-
-function resolveImportStatuses(parsed, choices, daily, fixedRows) {
-  const {rows} = parsed;
-  if (!parsed.needsStatuses) return {daily: rows, fixed: rows};
-  const dailyById = new Map(daily.map(car => [car.id, car.status]));
-  const fixedById = new Map(fixedRows?.map(car => [car.id, car.status]));
-  const statusFor = (car, known) => {
-    const choice = choices.get(car.id);
-    return car.status ?? (choice === 'keep' ? known.get(car.id) : STATUS.includes(choice) ? choice : undefined);
+function importChoices() {
+  return {
+    statuses: new Map(importStatusChoices),
+    check: importTarget === 'fixed' ? 'fixed' : $('importCheckPolicy').value,
+    fields: $('importFieldPolicy').value,
+    mode: $('importMode').value
   };
-  const resolve = known => rows.map(car => ({...car, status: statusFor(car, known)}));
-  const chosen = resolve(dailyById);
-  const fixed = fixedRows ? resolve(fixedById) : null;
-  const missing = chosen.filter((car, index) => !car.status || (fixed && !fixed[index].status)).length;
-  if (missing) return {issue: `還有 ${missing} 輛需要核對派遣狀態。`};
-  const issue = parsed.declared ? DispatchReport.totalsIssue(chosen, parsed.declared, parsed.pending) : '';
-  return {daily: chosen, fixed, issue};
 }
 
-function updateImportAction() {
-  const review = $('importStatusWarning');
-  const fixedRows = $('importMode').value === 'today' ? null : state.base;
-  const issue = pendingImport?.needsStatuses
-    ? resolveImportStatuses(pendingImport, importStatuses(), activeRows(), fixedRows).issue : '';
-  review.textContent = issue || '';
-  review.hidden = !issue;
-  $('apply').disabled = !pendingImport?.rows.length || pendingImport.blocked ||
-    Boolean(issue) || (pendingImport.needsChecks && !$('importCheckPolicy').value);
+function chosenStatus(car, previous, choices) {
+  const choice = choices.get(car.id);
+  if (car.status !== undefined) return car.status;
+  if (!choice || choice === 'keep') return previous?.status;
+  return STATUS.includes(choice) ? choice : undefined;
 }
 
-$('parse').onclick = () => showImportPreview();
-$('importCheckPolicy').onchange = updateImportAction;
-$('importMode').onchange = () => {
-  renderImportStatuses(importStatuses());
-  updateImportAction();
-};
-$('importStatuses').onchange = updateImportAction;
-$('keepImportStatuses').onclick = () => {
-  for (const field of $('importStatuses').querySelectorAll('select:has(option[value="keep"])')) field.value = 'keep';
-  updateImportAction();
-};
-$('normalNewImportStatuses').onclick = () => {
-  for (const field of $('importStatuses').querySelectorAll('[data-new-vehicle]')) {
-    if (!field.value) field.value = '正常派車';
-  }
-  updateImportAction();
-};
-$('importCategories').onchange = event => {
-  const choices = Object.fromEntries([...$('importCategories').querySelectorAll('select')]
-    .map(field => [field.dataset.category, field.value]));
-  showImportPreview(choices, $('importCheckPolicy').value);
-  $('importCategories').querySelector(`[data-category="${event.target.dataset.category}"]`)?.focus();
-};
-
-function fillPlainRows(rows, existing, checkPolicy, date = null) {
-  const before = new Map(existing.map(car => [car.id, car]));
+function fillPlainRows(rows, existing, {check, fields: policy}, date = null) {
+  const before = RosterChanges.index(existing);
   return rows.map(fields => {
     const previous = before.get(fields.id);
     const unit = unitName(fields.unit);
     const car = {captain: '', driver: '', note: '', task: '', checked: false, ...previous, ...fields,
-      unit: previous && unitName(previous.unit) === unit ? previous.unit : unit};
-    if (checkPolicy === 'reset') car.checked = false;
+      unit: previous && (unitName(previous.unit) === unit || unit === UNCONFIRMED_UNIT) ? previous.unit : unit};
+    if (policy === 'clear') {
+      for (const field of ['captain', 'driver', 'task']) if (fields[field] === undefined) car[field] = '';
+    }
+    if (check === 'reset' || check === 'fixed') car.checked = false;
     if (date && fields.rule) car.captain = dayRows([car], date)[0].captain;
     return car;
   });
 }
 
-$('apply').onclick = async () => {
-  if (guardDay() || !canWrite() || !pendingImport?.rows.length || $('apply').disabled) return;
-  const mode = $('importMode').value;
-  const date = selectedDate;
-  if (date !== dateNow() && mode !== 'today') {
-    toast('其他日期只可修改該日名單');
-    return;
+function planImport(parsed, choices, existing, date = null) {
+  const previous = RosterChanges.index(existing);
+  const resolved = parsed.rows.map(car => ({...car, status: chosenStatus(car, previous.get(car.id), choices.statuses)}));
+  const missing = resolved.filter(car => !car.status);
+  const issue = missing.length ? `還有 ${missing.length} 輛需要核對派遣狀態。`
+    : parsed.declared ? DispatchReport.totalsIssue(resolved, parsed.declared, parsed.pending) : '';
+  const incoming = parsed.snapshot
+    ? resolved.map(car => ({...car, checked: choices.check === 'keep' ? car.checked : false}))
+    : fillPlainRows(resolved, existing, choices, date);
+  const onlyMerge = parsed.fragment || parsed.rows.some(car => car.unit === UNCONFIRMED_UNIT);
+  const rows = choices.mode === 'merge' || onlyMerge ? merge(existing, incoming) : incoming;
+  return {rows, incoming, missing, issue, diff: RosterChanges.difference(existing, rows, unitName)};
+}
+
+function renderImportStatuses(plan, existing) {
+  if ($('importStatusReview').hidden) return;
+  const previous = RosterChanges.index(existing);
+  const needed = rowsWithMissingStatus();
+  const byCategory = pendingImport.categories ?? new Map();
+  const groupOf = car => unitName(car.unit);
+  const scopes = new Map([['all', '全部未指定狀態']]);
+  for (const unit of groups(needed)) scopes.set('unit:' + unit, '排組・' + unit);
+  for (const car of needed) {
+    const name = byCategory.get(car.id);
+    if (name) scopes.set('category:' + name, '分類・' + name);
   }
-  const effects = {
-    today: '只更換所選日期的名單與異動。',
-    replace: '今天的名單與異動和固定名單都會被取代。',
-    merge: '同車號的固定編組和所選日期資料會以匯入名單為準。'
-  };
-  const review = pendingImport.rows.filter(car => car.unit === UNCONFIRMED_UNIT).length;
-  const warning = review ? `\n${review} 輛將儲存為「待確認」排組。` : '';
+  const scope = $('importBatchScope');
+  const activeScope = scope.value;
+  scope.innerHTML = typeOptions(scopes);
+  if (scopes.has(activeScope)) scope.value = activeScope;
+  const missing = new Set(plan.missing.map(car => car.id));
+  const showAll = !$('onlyImportProblems').checked || Boolean(plan.issue && !missing.size);
+  const scopeMatch = car => scope.value === 'all' || scope.value === 'unit:' + groupOf(car) ||
+    scope.value === 'category:' + byCategory.get(car.id);
+  const visible = needed.filter(car => (showAll && scopeMatch(car)) || missing.has(car.id));
+  $('importStatuses').innerHTML = visible.map(car => {
+    const original = previous.get(car.id);
+    const options = new Map([...(original ? [['keep', '沿用本機・' + original.status]] : []), ...STATUS.map(status => [status, status])]);
+    return `<label>${esc(car.id)}${car.task ? '・' + esc(car.task) : ''}<select data-vehicle="${esc(car.id)}">
+      <option value="">請指定派遣狀態</option>${typeOptions(options)}
+    </select></label>`;
+  }).join('');
+  for (const field of $('importStatuses').querySelectorAll('select')) {
+    field.value = importStatusChoices.get(field.dataset.vehicle) ?? (previous.has(field.dataset.vehicle) ? 'keep' : '');
+  }
+  $('keepImportStatuses').disabled = !needed.some(car => previous.has(car.id));
+  $('normalNewImportStatuses').hidden = false;
+  $('applyImportBatch').disabled = !needed.some(scopeMatch);
+  $('importStatusWarning').hidden = false;
+  $('importStatusWarning').textContent = plan.issue ||
+    `已處理 ${needed.length} 輛未標示狀態的車輛。現有車輛預設沿用本機狀態。`;
+}
+
+function rosterDiffMarkup(diff) {
+  const section = (title, lines, open = false) => lines.length
+    ? `<details ${open ? 'open' : ''}><summary>${title} ${lines.length} 輛</summary><ul>${lines.map(text => '<li>' + esc(text) + '</li>').join('')}</ul></details>`
+    : `<p class="notice">${title} 0 輛</p>`;
+  const changes = (group) => diff.changed.filter(({updates}) => updates[group]).map(({id, updates}) =>
+    id + '・' + updates[group].map(({label, before, after}) =>
+      `${label} ${before || '空白'} → ${after || '空白'}`).join('、'));
+  const ids = rows => rows.map(car => car.id);
+  return `<div class="roster-diff">
+    <p><strong>原有 ${diff.original} 輛 → 更新後 ${diff.final} 輛</strong></p>
+    ${section('新增車輛', ids(diff.added))}
+    ${section('移除車輛', ids(diff.removed), true)}
+    ${section('人員異動', changes('people'))}
+    ${section('排組異動', changes('units'))}
+    ${section('任務異動', changes('tasks'))}
+    ${section('派遣狀態異動', changes('statuses'))}
+    ${section('其他欄位異動', ids(diff.changed.filter(({updates}) => updates.other)))}
+    ${section('未變更車輛', ids(diff.unchanged))}
+  </div>`;
+}
+
+function renderImportResult(parsed, plan) {
+  const unresolvedUnits = parsed.rows.filter(car => car.unit === UNCONFIRMED_UNIT).map(car => car.id);
+  const reservedTasks = [...new Set(parsed.rows.map(car => car.task)
+    .filter(task => task && TaskCatalogue.reserved(task, STATUS)))];
+  const missingPeople = plan.incoming.filter(car => normal(car) && (!car.captain || !car.driver));
+  const duplicates = new Set(), issueIds = new Set([...unresolvedUnits, ...plan.missing.map(car => car.id)]);
+  for (const issue of parsed.issues) {
+    const match = issue.match(VEHICLE_ID);
+    if (match) {
+      const id = idNorm(match[0]);
+      issueIds.add(id);
+      if (/重複(?:車號|出現)/u.test(issue)) duplicates.add(id);
+    }
+  }
+  for (const car of missingPeople) issueIds.add(car.id);
+  const review = parsed.awaitingCategory ? '請選擇分類用途後再套用。' : '';
+  const warnings = [
+    parsed.blocked ? '無法套用，請修正名單後重新辨識。' : '',
+    review,
+    unresolvedUnits.length ? `${unresolvedUnits.length} 輛排組待確認，請核對明細。` : '',
+    reservedTasks.length ? `任務「${reservedTasks.join('、')}」與保留選項同名，常用選項維持停用。` : '',
+    ...parsed.issues,
+    ...missingPeople.map(car => `${car.id} 缺少${[!car.captain && '車長', !car.driver && '駕駛'].filter(Boolean).join('及')}。`)
+  ].filter(Boolean);
+  $('importWarning').hidden = !warnings.length;
+  $('importWarningSummary').textContent = `辨識提示（${warnings.length}）`;
+  $('importWarningList').innerHTML = warnings.map(issue => '<li>' + esc(issue) + '</li>').join('');
+  $('parseResult').innerHTML = `<p><strong>辨識 ${parsed.rows.length} 輛｜排除軍9 ${parsed.ignored.length} 輛</strong></p>
+    <div class="chips">${rosterGroups(parsed.rows).map(([unit, cars]) => `<span class="badge">${esc(unit)}：${cars.length} 輛</span>`).join('')}</div>
+    <p class="notice">新增 ${plan.diff.added.length} 輛・異動 ${plan.diff.changed.length} 輛・待確認 ${issueIds.size} 輛・重複車號 ${duplicates.size} 輛・缺必要人員 ${missingPeople.length} 輛</p>`;
+  $('importVehicles').hidden = !parsed.rows.length;
+  $('importVehicleList').innerHTML = plan.incoming.map(car => `<div class="catalog-entry" data-review-id="${esc(car.id)}" tabindex="-1">
+    <strong>${esc(car.id)}</strong>・${esc(unitName(car.unit))}・${esc(car.status || '派遣狀態待核對')}
+    <small>${esc([car.captain, car.driver].filter(Boolean).join('、'))}${car.task ? '・任務 ' + esc(car.task) : ''}</small>
+  </div>`).join('');
+  const jump = $('importIssueVehicle');
+  const selected = jump.value;
+  jump.replaceChildren(...[...issueIds].map(id => new Option(id, id)));
+  if (issueIds.has(selected)) jump.value = selected;
+  $('importIssueJump').hidden = !issueIds.size;
+  $('importDiff').innerHTML = (parsed.rows.length || parsed.fixedSnapshot) && !parsed.blocked && !parsed.awaitingCategory
+    ? rosterDiffMarkup(plan.diff) : '';
+}
+
+function updateImportAction() {
+  if (!pendingImport) return;
   const parsed = pendingImport;
-  const gaps = parsed.snapshot ? '' : '\n相同車號缺少的欄位會沿用本機資料。要逐欄還原，可取消並改用單日完整資料。';
-  if (!confirm(`套用至 ${date}？\n${effects[mode]}${warning}${gaps}`)) return;
-  const choices = importStatuses();
-  const checkPolicy = $('importCheckPolicy').value;
-  if (!await changeRecord(date, (existing, draft) => {
-    const plan = resolveImportStatuses(parsed, choices, existing, mode === 'today' ? null : draft.base);
-    if (plan.issue) {
-      toast(plan.issue);
+  const base = importTargetRows();
+  const plan = planImport(parsed, importChoices(), base, importTarget === 'fixed' ? null : selectedDate);
+  const note = $('importScopeNotice');
+  const message = parsed.fragment
+    ? '已辨識為報表片段，只能合併。原報表總計可作參考，未貼上的車輛會保留。'
+    : parsed.rows.some(car => car.unit === UNCONFIRMED_UNIT) ? '仍有排組待確認，這次只能合併。' : '';
+  const sync = importTarget === 'fixed' && $('importSyncToday').checked
+    ? `同步今日（${dateNow()}）時，只更新本次新增、異動或移除的固定車輛。` : '';
+  note.textContent = [message, sync].filter(Boolean).join(' ');
+  note.hidden = !note.textContent;
+  renderImportStatuses(plan, base);
+  renderImportResult(parsed, plan);
+  const canClear = importTarget === 'fixed' && $('importMode').value === 'replace' && parsed.fixedSnapshot;
+  $('apply').disabled = !canWrite() || (!parsed.rows.length && !canClear) ||
+    parsed.blocked || parsed.awaitingCategory || Boolean(plan.issue);
+}
+
+function setBatchStatus(status, scope = 'all') {
+  const target = RosterChanges.index(importTargetRows());
+  for (const car of rowsWithMissingStatus()) {
+    const category = pendingImport.categories?.get(car.id);
+    const match = scope === 'all' || scope === 'unit:' + unitName(car.unit) || scope === 'category:' + category;
+    if (match && (status !== 'keep' || target.has(car.id))) importStatusChoices.set(car.id, status);
+  }
+  updateImportAction();
+}
+
+function bindImport() {
+  setImportModes();
+  $('sample').onclick = () => {
+    $('source').value = rosterText(state.base);
+    restoringFixedFile = false;
+    clearImportPreview();
+  };
+  $('source').oninput = () => {
+    restoringFixedFile = false;
+    clearImportPreview();
+  };
+  const begin = force => {
+    importingFragment = force;
+    showImportPreview({}, true);
+  };
+  $('parse').onclick = () => begin(false);
+  $('parseFragment').onclick = () => begin(true);
+  $('importCheckPolicy').onchange = $('importFieldPolicy').onchange = $('importSyncToday').onchange = updateImportAction;
+  $('onlyImportProblems').onchange = $('importBatchScope').onchange = updateImportAction;
+  $('importMode').onchange = () => {
+    importModeChosen = true;
+    updateImportAction();
+  };
+  $('importStatuses').onchange = event => {
+    const {vehicle} = event.target.dataset;
+    if (!vehicle) return;
+    importStatusChoices.set(vehicle, event.target.value);
+    updateImportAction();
+    const next = [...$('importStatuses').querySelectorAll('select')];
+    (next.find(field => field.dataset.vehicle === vehicle) ?? next[0])?.focus();
+  };
+  $('keepImportStatuses').onclick = () => setBatchStatus('keep');
+  $('normalNewImportStatuses').onclick = () => setBatchStatus('正常派車');
+  $('importBatchStatus').replaceChildren(...STATUS.map(status => new Option(status, status)));
+  $('applyImportBatch').onclick = () => setBatchStatus($('importBatchStatus').value, $('importBatchScope').value);
+  $('importCategories').onchange = event => {
+    const choices = Object.fromEntries([...$('importCategories').querySelectorAll('select')]
+      .map(field => [field.dataset.category, field.value]));
+    showImportPreview(choices);
+    $('importCategories').querySelector(`[data-category="${event.target.dataset.category}"]`)?.focus();
+  };
+  $('jumpImportIssue').onclick = () => {
+    const id = $('importIssueVehicle').value;
+    const row = [...$('importVehicleList').children].find(item => item.dataset.reviewId === id);
+    if (row) {
+      $('importVehicles').open = true;
+      row.focus();
+    } else {
+      $('importWarning').open = true;
+      const source = $('source');
+      const match = [...source.value.matchAll(new RegExp(VEHICLE_ID.source, 'gu'))].find(item => idNorm(item[0]) === id);
+      if (match) {
+        source.focus();
+        source.setSelectionRange(match.index, match.index + match[0].length);
+      } else $('importWarningSummary').focus();
+    }
+  };
+  $('apply').onclick = applyImport;
+}
+
+function removalMessage(rows) {
+  return rows.length ? `\n將移除 ${rows.length} 輛：${rows.map(car => car.id).join('、')}` : '';
+}
+
+async function applyImport() {
+  if (!canWrite() || !pendingImport || $('apply').disabled || (importTarget === 'daily' && guardDay())) return;
+  const parsed = pendingImport;
+  const target = importTarget;
+  const choices = importChoices();
+  const date = selectedDate;
+  const sync = target === 'fixed' && $('importSyncToday').checked;
+  const today = dateNow();
+  const check = (existing, forDate = null) => {
+    const plan = planImport(parsed, choices, existing, forDate);
+    if (plan.issue || !validRows(plan.rows)) {
+      toast(plan.issue || '辨識資料有誤，請重新核對。');
       return null;
     }
-    const daily = parsed.snapshot ? plan.daily : fillPlainRows(plan.daily, existing, checkPolicy, date);
-    if (mode !== 'today') {
-      const base = fixed(parsed.snapshot ? plan.fixed : fillPlainRows(plan.fixed, draft.base, checkPolicy));
-      draft.base = mode === 'merge' ? merge(draft.base, base) : base;
-    }
-    return mode === 'merge' ? merge(existing, daily) : daily;
-  }, {todayOnly: mode !== 'today'})) return;
+    return plan.rows;
+  };
+  const plan = planImport(parsed, choices, importTargetRows(), target === 'fixed' ? null : date);
+  const label = target === 'fixed' ? '固定名單' : date + ' 的日期名單';
+  const action = choices.mode === 'merge' ? '合併至' : '完整更換';
+  const scope = sync ? `\n將同步 ${today} 的固定名單異動。` : '';
+  const missing = parsed.snapshot ? '' : choices.fields === 'clear'
+    ? '\n這批車輛未填的人員與任務會清空。' : '\n這批車輛未填的人員與任務會沿用本機資料。';
+  if (!confirm(`${action}${label}？${removalMessage(plan.diff.removed)}${scope}${missing}`)) return;
+  const saved = target === 'fixed' ? await changeFixedRoster(check, {sync, today})
+    : await changeRecord(date, existing => check(existing, date), {preserveStoredFields: true});
+  if (!saved) return;
+  clearCopyFallback();
+  if (target === 'fixed') clearCopyFallback($('fixedCopyFallback'));
   clearImportPreview();
   $('source').value = '';
+  importDrafts[target] = '';
   $('importPanel').open = false;
+  restoringFixedFile = false;
+  importModeChosen = false;
+  setImportModes();
   render();
   toast('已套用名單');
-};
+}
+
+async function changeFixedRoster(update, {sync = false, today = dateNow()} = {}) {
+  return commitChange(draft => {
+    if (sync && today !== dateNow()) {
+      toast('日期已跨日，請重新核對同步日期。');
+      return null;
+    }
+    const current = draft.base;
+    const next = update(current);
+    if (next === null) return null;
+    if (JSON.stringify(next) === JSON.stringify(current)) {
+      toast('固定名單沒有異動。');
+      return null;
+    }
+    const diff = RosterChanges.difference(current, next, unitName);
+    draft.base = next;
+    if (sync && (diff.added.length || diff.changed.length || diff.removed.length)) {
+      const daily = recordRows(draft, today) ?? dayRows(current, today);
+      putRecord(draft, today, RosterChanges.sync(daily, dayRows(next, today), diff));
+    }
+    return draft;
+  }, {preserveStoredFields: true, trackTasks: true, trackFixed: true});
+}
+
+function finishFixedEdit() {
+  $('editor').close();
+  clearCopyFallback($('fixedCopyFallback'));
+  render();
+  toast('已儲存固定名單');
+}
+
+function renderFixedSettings() {
+  $('fixedCount').textContent = `固定名單 ${state.base.length} 輛`;
+  const catalog = vehicleCatalogue(dateNow());
+  $('fixedList').innerHTML = rosterGroups(state.base).map(([unit, rows]) =>
+    `<details class="unit-card"><summary>${esc(unit)}・${rows.length} 輛</summary>${rows.map(car =>
+      `<div class="car"><div><strong>${esc(car.id)}</strong>・${esc(typeInfo(car, catalog).name)}
+        <small>${esc([car.status, car.task, [car.captain, car.driver].filter(Boolean).join('、')].filter(Boolean).join('・'))}</small>
+      </div><button type="button" data-edit-fixed="${esc(car.id)}" aria-label="修改固定車輛 ${esc(car.id)}">修改</button></div>`
+    ).join('')}</details>`).join('');
+  $('undoFixed').disabled = !state.fixedUndo || !canWrite();
+}
+
+function fixedRosterText() {
+  if (storedText === undefined || storageProblem === 'recovery') return null;
+  return encodeRosterReport('固定名單\n' + rosterText(state.base), state.base, FIXED_VERSION_LINE);
+}
+
+function openFixedImporter() {
+  selectImportTarget('fixed');
+  $('importPanel').open = true;
+  $('importPanel').scrollIntoView({block: 'start'});
+}
+
+function fixedDatePlan(draft, date, mode) {
+  const current = recordRows(draft, date) ?? [];
+  const fixedRows = dayRows(draft.base, date);
+  const rows = mode === 'merge' ? merge(current, fixedRows) : fixedRows;
+  return {rows, diff: RosterChanges.difference(current, rows, unitName)};
+}
+
+function renderFixedDatePlan() {
+  const date = $('fixedDate').value;
+  const isValid = validDate(date);
+  const plan = isValid ? fixedDatePlan(state, date, $('fixedDateMode').value) : null;
+  $('confirmApplyFixed').disabled = !plan || !canWrite() || (!plan.rows.length && !plan.diff.removed.length);
+  $('fixedDateDiff').innerHTML = plan ? rosterDiffMarkup(plan.diff) : '';
+}
+
+function bindFixedSettings() {
+  $('fixedSettings').ontoggle = () => {
+    if ($('fixedSettings').open) renderFixedSettings();
+  };
+  $('addFixed').onclick = () => edit(null, 'fixed');
+  $('fixedList').onclick = event => {
+    const row = event.target.closest('[data-edit-fixed]');
+    if (row) edit(row.dataset.editFixed, 'fixed');
+  };
+  $('openFixedImport').onclick = openFixedImporter;
+  $('copyFixed').onclick = () => {
+    const text = fixedRosterText();
+    if (text !== null) copyText(text, $('fixedCopyFallback'));
+  };
+  $('exportFixed').onclick = () => {
+    const text = fixedRosterText();
+    if (text !== null) download(`固定名單-${dateNow()}.txt`, '\ufeff' + text, 'text/plain;charset=utf-8');
+  };
+  $('restoreFixed').onclick = () => $('fixedFile').click();
+  $('fixedFile').onchange = async event => {
+    const input = event.target;
+    try {
+      const file = input.files[0];
+      if (!file) return;
+      const text = await file.text();
+      $('fixedSettings').open = true;
+      showPage('settings');
+      openFixedImporter();
+      $('source').value = text;
+      $('importSyncToday').checked = false;
+      restoringFixedFile = true;
+      importingFragment = false;
+      showImportPreview({}, true);
+    } catch {
+      toast('無法讀取固定名單檔。');
+    } finally {
+      input.value = '';
+    }
+  };
+  $('applyFixed').onclick = () => {
+    if (!canWrite()) return;
+    $('fixedDate').value = selectedDate;
+    $('fixedDateMode').value = 'merge';
+    renderFixedDatePlan();
+    $('fixedApplyDialog').showModal();
+  };
+  $('fixedDate').oninput = $('fixedDateMode').onchange = renderFixedDatePlan;
+  $('confirmApplyFixed').onclick = async () => {
+    const date = $('fixedDate').value;
+    const mode = $('fixedDateMode').value;
+    if (!validDate(date) || !canWrite() || $('confirmApplyFixed').disabled) return;
+    const {diff} = fixedDatePlan(state, date, mode);
+    if (!confirm(`套用固定名單至 ${date}？此次套用的固定車輛會儲存為未勾選。${removalMessage(diff.removed)}`)) return;
+    if (!await commitChange(draft => putRecord(draft, date, fixedDatePlan(draft, date, mode).rows),
+      {preserveStoredFields: true})) return;
+    $('fixedApplyDialog').close();
+    clearCopyFallback();
+    render();
+    toast(`已套用固定名單至 ${date}`);
+  };
+  $('undoFixed').onclick = async () => {
+    if (!state.fixedUndo || !canWrite() || !confirm('還原上一次固定名單修改？已儲存的日期紀錄會保留。')) return;
+    if (!await commitChange(async draft => {
+      const entry = draft.fixedUndo;
+      if (!entry || await fixedDigest(draft.base) !== entry.expected) {
+        toast('固定名單已有其他異動，請重新核對。');
+        return null;
+      }
+      draft.base = entry.rows;
+      delete draft.fixedUndo;
+      return draft;
+    }, {preserveStoredFields: true, trackTasks: true})) return;
+    clearCopyFallback($('fixedCopyFallback'));
+    render();
+    toast('已還原上一次固定名單');
+  };
+}
 
 function report(date, rows, {pending = false, mode = preferences.reportDetails, archive = false, preview = false} = {}) {
   if (!validRows(rows)) throw new Error('來源車號重複或車輛資料無效，請人工核對。');
@@ -2232,11 +2640,10 @@ function report(date, rows, {pending = false, mode = preferences.reportDetails, 
   });
 }
 
-async function copyText(text) {
-  const fallback = $('copyFallback');
+async function copyText(text, fallback = $('copyFallback')) {
   try {
     await navigator.clipboard.writeText(text);
-    clearCopyFallback();
+    clearCopyFallback(fallback);
     toast('已複製');
   } catch {
     fallback.hidden = false;
@@ -2315,7 +2722,7 @@ $('backupFile').onchange = async event => {
       }
       return migrate(restored);
     }, {restore: true})) return;
-    clearDrafts();
+    clearDrafts({all: true});
     checkedDates.clear();
     chooseDate(dateNow());
     toast('已還原備份');
@@ -2397,6 +2804,8 @@ $('nextDate').onclick = () => adjacentDate(1);
 $('goToday').onclick = () => chooseDate(dateNow());
 applyDisplay();
 bindInterface();
+bindImport();
+bindFixedSettings();
 bindVehicleSettings();
 bindTaskSettings();
 bindReportSettings();
@@ -2411,7 +2820,7 @@ const versionMsg=s=>{$('versionStatus').textContent=s};
 function safeToUpdate() {
   const editingTasks = selectedView === 'settings' && $('taskSettings').open && $('taskName').value.trim();
   return !writing && !editingTasks && !document.querySelector('dialog[open]') &&
-    !pendingImport && !$('source').value.trim() && !document.hidden;
+    !pendingImport && !$('source').value.trim() && !Object.values(importDrafts).some(text => text.trim()) && !document.hidden;
 }
 let reloadPending = false;
 function applyWaiting() {
@@ -2428,7 +2837,7 @@ function applyWaiting() {
 function offerWorker(w){if(!w)return;waitingWorker=w;versionMsg('新版本已下載，編輯完成後自動更新。');applyWaiting();}
 async function checkVersion(manual=false){if(!reg){if(manual)versionMsg('自動更新需使用 HTTPS 網站及支援 Service Worker 的瀏覽器。');return;}try{await reg.update();if(reg.waiting&&navigator.serviceWorker.controller)offerWorker(reg.waiting);else if(manual&&!updating)versionMsg('已檢查更新；如有新版將自動套用。');}catch(e){if(manual)versionMsg('目前無法連線檢查，仍可使用本機資料。');}}
 $('checkVersion').onclick=()=>checkVersion(true);
-if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V10.1｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V10.1｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V10.1｜目前環境不支援自動更新');
+if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V10.2｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V10.2｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V10.2｜目前環境不支援自動更新');
 
 window.addEventListener('focus', () => {
   refreshDate();

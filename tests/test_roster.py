@@ -27,14 +27,11 @@ def apply_import(page, *, accept=True):
     policy = page.locator('#importCheckPolicy')
     if policy.is_visible() and not policy.input_value():
         policy.select_option('keep')
-    keep = page.locator('#keepImportStatuses')
-    if keep.is_visible() and keep.is_enabled():
-        for field in page.locator('#importStatuses select:has(option[value="keep"])').all():
-            if not field.input_value():
-                field.select_option('keep')
-    choose_new = page.locator('#normalNewImportStatuses')
-    if choose_new.is_visible():
-        choose_new.click()
+    unresolved = page.locator('#importStatuses select').evaluate_all(
+        'fields => fields.filter(field => !field.value).map(field => field.dataset.vehicle)')
+    if page.locator('#importStatusReview').is_visible():
+        for car in unresolved:
+            page.locator(f'#importStatuses [data-vehicle="{car}"]').select_option('正常派車')
     page.once('dialog', lambda dialog: dialog.accept() if accept else dialog.dismiss())
     page.locator('#apply').click()
     if accept:
@@ -77,6 +74,7 @@ class RosterRegression(BrowserCase):
             apply_import(page)
             rows = {row['id']: row for row in persisted(page)['rows']}
             expected = ['衛', '無', '無', '無', '虛構勤務中心', '虛構臨勤Ａ｜外勤', '待確認', '待確認']
+            self.assertEqual(rows.pop('軍T-00000'), FIXTURE['rows'][0])
             self.assertEqual([row['unit'] for row in rows.values()], expected)
             self.assertTrue(rows['軍8-00000']['checked'])
             self.assertEqual(rows['軍2-00000']['status'], '待命')
@@ -174,7 +172,8 @@ class RosterRegression(BrowserCase):
         with self.app(seed=FIXTURE_TEXT) as (page, _):
             show_import(page, '排組：虛構測試組\n軍T-00000')
             expect(page.locator('#importCheckPolicy')).to_be_visible()
-            expect(page.locator('#apply')).to_be_disabled()
+            expect(page.locator('#apply')).to_be_enabled()
+            expect(page.locator('#importStatuses select')).to_have_count(0)
             expect(page.locator('#importWarning')).to_contain_text('部分車長或駕駛')
             self.assertEqual(stored_text(page), FIXTURE_TEXT)
             apply_import(page)
@@ -186,8 +185,9 @@ class RosterRegression(BrowserCase):
         with self.app(seed=seed) as (page, _):
             show_import(page, '虛構測試組\n軍T-00000')
             page.locator('#importCheckPolicy').select_option('keep')
-            expect(page.locator('#apply')).to_be_disabled()
-            expect(page.locator('#normalNewImportStatuses')).to_be_hidden()
+            expect(page.locator('#apply')).to_be_enabled()
+            expect(page.locator('#importStatuses select')).to_have_count(0)
+            page.locator('#onlyImportProblems').uncheck()
             expect(page.locator('#importStatuses select option[value="keep"]')).to_have_text('沿用本機・不派')
             self.assertEqual(stored_text(page), seed)
             apply_import(page)
@@ -377,12 +377,11 @@ class ReportSummary(BrowserCase):
             expect(page.locator('#parseResult')).to_contain_text('辨識 14 輛')
             expect(page.locator('#importWarning')).to_contain_text('部分勾選狀態')
             expect(page.locator('#importWarning')).to_contain_text('特殊規則')
-            expect(page.locator('#apply')).to_be_disabled()
             self.assertEqual(stored_text(page), seed)
             page.locator('#importCheckPolicy').select_option('keep')
             expect(page.locator('#importStatusReview')).to_be_visible()
             expect(page.locator('#importStatusWarning')).to_contain_text('2 輛')
-            expect(page.locator('#apply')).to_be_disabled()
+            expect(page.locator('#apply')).to_be_enabled()
             apply_import(page)
             self.assertEqual(rows_by_id(persisted(page)['rows']), rows_by_id(rows))
             self.assertEqual(persisted(page)['history'], FIXTURE['history'])
@@ -417,7 +416,7 @@ class ReportSummary(BrowserCase):
                         self.assertNotIn('軍', upper)
                         self.assertIn('派遣狀態：不派 任務：虛構巡檢任務', text)
                     show_import(page, text)
-                    expect(page.locator('#importCheckPolicy')).to_be_hidden()
+                    expect(page.locator('#importCheckPolicy')).to_have_value('keep')
                     apply_import(page)
                     self.assertEqual(rows_by_id(persisted(page)['rows']), rows_by_id(rows))
             navigate(page, 'statistics')
@@ -615,7 +614,7 @@ class VehicleTypeRegression(BrowserCase):
             expect(page.locator('#parseResult')).to_contain_text('辨識 11 輛｜排除軍9 1 輛')
             apply_import(page)
             navigate(page, 'statistics')
-            assert_stats(page, 11)
+            assert_stats(page, 12)
             for label in mapping.values():
                 expect(page.locator('#typeChart .chart-row').filter(has_text=label).locator('b')).to_have_text('1 輛')
             navigate(page, 'overview')
@@ -731,8 +730,9 @@ class DispatchV101Regression(BrowserCase):
             text = plain_report(page)
             show_import(page, text)
             page.locator('#importMode').select_option('merge')
+            page.locator('#onlyImportProblems').uncheck()
             field = page.locator('#importStatuses select')
-            expect(field.locator('option[value="keep"]')).to_have_text('沿用日期的不派及固定編組的待命')
+            expect(field.locator('option[value="keep"]')).to_have_text('沿用本機・不派')
             page.locator('#keepImportStatuses').click()
             apply_import(page)
             self.assertEqual(persisted(page), original)

@@ -142,8 +142,8 @@ const DispatchReport = (() => {
     return /^[-─━—–＝=]{3,}$/u.test(line);
   }
 
-  function findConnector(line) {
-    for (let index = 0; index < line.length; index++) {
+  function findConnector(line, start = 0) {
+    for (let index = start; index < line.length; index++) {
       if (line[index] === '\\') {
         index++;
         continue;
@@ -154,8 +154,7 @@ const DispatchReport = (() => {
     return null;
   }
 
-  function readGroup(line) {
-    const boundary = findConnector(line);
+  function readGroup(line, boundary = findConnector(line)) {
     const name = unquote(boundary ? line.slice(0, boundary.index).trimEnd() : line);
     const items = boundary ? splitTerms(line.slice(boundary.index + boundary.connector.length)) : [];
     const types = new Map();
@@ -175,6 +174,14 @@ const DispatchReport = (() => {
       else types.set(label, count);
     }
     return {name, types, total, invalid, rows: []};
+  }
+
+  function groupHeading(line) {
+    for (let boundary = findConnector(line); boundary; boundary = findConnector(line, boundary.index + 1)) {
+      const group = readGroup(line, boundary);
+      if (!group.invalid) return group;
+    }
+    return null;
   }
 
   function readVehicle(match, continuation, unit, normalizeId, statuses, issues) {
@@ -226,7 +233,7 @@ const DispatchReport = (() => {
     const declared = lines[totalsLine]?.trim().match(COUNTS)?.slice(1).map(value => value === undefined ? undefined : Number(value));
     const lowerPresent = lower && [GENERAL, FULL].includes(lower.name);
     // The lower heading distinguishes this layout even when the optional fourth total is shown.
-    const looksModern = dateLine >= 0 && (lowerPresent || (declared && declared[3] === undefined));
+    const looksModern = dateLine >= 0 && (lowerPresent && declared || (declared && declared[3] === undefined && divider >= 0));
     if (!looksModern) return null;
     if (!(declared && lowerPresent && dateLine < totalsLine && totalsLine < lowerAt) ||
         !declared.filter(value => value !== undefined).every(Number.isSafeInteger)) {
@@ -274,7 +281,7 @@ const DispatchReport = (() => {
         group.rows.push(readVehicle(entry, continuation, group.name, normalizeId, statuses, issues));
         continue;
       }
-      group = {...readGroup(line), excluded: 0};
+      group = {...(groupHeading(line) ?? readGroup(line)), excluded: 0};
       section.groups.push(group);
     }
     for (const block of [...sections, general]) {
@@ -442,6 +449,128 @@ const DispatchReport = (() => {
     return '';
   }
 
+  function readFragment(text, {force, normalizeId, statuses, tasks, choices, unitHeading, legacyRow, legacyFields, applyRules}) {
+    const lines = text.split('\n');
+    const isCrew = line => /^左\s*車長\s*[、，,]\s*右\s*駕駛$/u.test(line);
+    const categoryHeading = line => {
+      if (/^(?:排組|單位)\s*[:：]/u.test(line)) return null;
+      const counted = heading(line);
+      if (counted) return counted;
+      const name = line.replace(/^【(.*)】$/u, '$1').replace(/[:：]\s*$/u, '');
+      return [GENERAL, FULL, ...tasks].includes(name) ? {name, count: null} : null;
+    };
+    if (!force && !lines.some(raw => {
+      const line = raw.trim();
+      return ((!legacyRow(line)) && (categoryHeading(line) || groupHeading(line))) || DAY.test(line) || isCrew(line) ||
+        /^(?:報表模式\s*[:：]|列管\s*\d+)/u.test(line);
+    })) return null;
+
+    const issues = [], ignored = [], ambiguous = [], rules = [], sections = [];
+    const vehicles = new Map(), categories = new Map();
+    let unit = '待確認', section;
+    let blocked = false;
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index].trim();
+      if (isCrew(line)) {
+        unit = '待確認';
+        if (section?.name !== GENERAL && section?.name !== FULL) section = undefined;
+        continue;
+      }
+      if (!line || DAY.test(line) || isRule(line) || line === PENDING || line === PREVIEW ||
+          /^(?:報表模式\s*[:：]|列管\s*\d+)/u.test(line)) continue;
+      if (/^(?:註|備註|注)\s*[:：]/u.test(line)) {
+        rules.push(line);
+        continue;
+      }
+
+      const marker = legacyRow(line);
+      if (marker) {
+        const {id, prefix, details, loose} = marker;
+        if (/^軍9-/u.test(id)) {
+          ignored.push(id);
+          continue;
+        }
+        if (vehicles.has(id)) {
+          blocked = true;
+          issues.push(`第${index + 1}行重複車號：${id}（${vehicles.get(id).unit}、${unit}），請保留正確的一筆。`);
+          continue;
+        }
+        const match = line.match(ROW);
+        let continuation = '';
+        if (match && /(?:^|\s)備註[:：]/u.test(details)) {
+          while (lines[index + 1]?.startsWith(CONTINUATION)) continuation += '\n' + lines[++index].slice(CONTINUATION.length);
+        }
+        const car = match && (continuation || !loose)
+          ? readVehicle(match, continuation, unit, normalizeId, statuses, issues)
+          : legacyFields(details, id, unit, prefix, issues);
+        if (section) {
+          section.actual++;
+          categories.set(id, section.name);
+          const {field, value} = section;
+          if (field && car[field] !== undefined && car[field] !== value) {
+            issues.push(`${id} 的欄位與「${section.name}」分類衝突，請核對文字。`);
+            blocked = true;
+          } else if (field) car[field] = value;
+          if (section.name === GENERAL) {
+            if (car.task) {
+              issues.push(`${id} 在一般派車區另有指定任務，請核對文字。`);
+              blocked = true;
+            } else car.task = '';
+          }
+        }
+        vehicles.set(id, car);
+        continue;
+      }
+
+      const category = categoryHeading(line);
+      if (category) {
+        const {name, count} = category;
+        const position = sections.length;
+        const status = statuses.includes(name);
+        const qualified = hasTaskQualifier(name, statuses);
+        const knownTask = tasks.includes(name);
+        const choice = choices[position];
+        const options = qualified ? [
+          ['task', '任務「' + name.slice(TASK_PREFIX.length) + '」'],
+          ['literal', '沿用舊版完整任務名稱「' + name + '」']
+        ] : status && knownTask ? [['status', '派遣狀態'], ['task', '同名自訂任務']] : [];
+        if (options.length) ambiguous.push({index: position, name, count, options});
+        let field, value;
+        if (name === GENERAL) {
+          field = 'status';
+          value = NORMAL;
+        } else if (name !== FULL) {
+          if (!name.trim()) {
+            issues.push(`第${index + 1}行分類名稱空白。`);
+            blocked = true;
+          } else {
+            field = choice === 'status' || (!choice && status) ? 'status' : 'task';
+            value = qualified && choice !== 'literal' ? name.slice(TASK_PREFIX.length) : name;
+          }
+        }
+        section = {name, count, field, value, actual: 0};
+        sections.push(section);
+        unit = '待確認';
+        continue;
+      }
+      const group = !/^(?:排組|單位)\s*[:：]/u.test(line) && groupHeading(line);
+      unit = group?.name || unitHeading(line) || '待確認';
+      if (unit === '待確認' && line !== unit) {
+        issues.push(`第${index + 1}行排組待確認：${line}`);
+        section = undefined;
+      }
+    }
+    const rows = [...vehicles.values()];
+    applyRules(rows, rules, issues);
+    for (const section of sections) {
+      if (section.count !== null && section.count !== section.actual) {
+        issues.push(`「${section.name}」原標示 ${section.count} 輛，此片段辨識 ${section.actual} 輛。`);
+      }
+    }
+    return {rows, issues, ignored, categories, ambiguous, blocked, fragment: true,
+      awaitingCategory: ambiguous.some(({index, options}) => !options.some(([value]) => value === choices[index]))};
+  }
+
   function read(text, {normalizeId, statuses, tasks, getType, choices = {}}) {
     const parsed = readText(text, {normalizeId, statuses});
     if (!parsed) return null;
@@ -479,7 +608,7 @@ const DispatchReport = (() => {
       return {...result, ambiguous, awaitingCategory: true};
     }
 
-    const cars = new Map();
+    const cars = new Map(), categories = new Map();
     const merge = car => {
       const previous = cars.get(car.id) ?? {};
       const labels = {unit: '排組', status: '派遣狀態', task: '任務', captain: '車長', driver: '駕駛', note: '備註', checked: '勾選'};
@@ -504,6 +633,7 @@ const DispatchReport = (() => {
       for (const car of block.rows) {
         merge(car);
         merge({id: car.id, [field]: name});
+        if (field === 'task' || !categories.has(car.id)) categories.set(car.id, name);
       }
     }
     if (compact) {
@@ -513,7 +643,10 @@ const DispatchReport = (() => {
         errors.push('一般派車區含特殊狀態或任務，請人工核對。');
       }
     }
-    for (const car of general.rows) merge(compact ? {...car, task: '', status: NORMAL} : car);
+    for (const car of general.rows) {
+      merge(compact ? {...car, task: '', status: NORMAL} : car);
+      if (!categories.has(car.id)) categories.set(car.id, general.name);
+    }
     const rows = [...cars.values()].map(car => !compact || pending ? {...car, status: car.status ?? NORMAL} : car);
     const totalsError = totalsIssue(rows, declared, pending);
     if (totalsError) errors.push(totalsError);
@@ -544,9 +677,9 @@ const DispatchReport = (() => {
       return [...group.types].some(([name, count]) => auto.get(name) !== count);
     }));
     if (unverifiedTypes) issues.push('部分車種小計與本機自動辨識不同，請核對自訂車種或手動指定車種。');
-    return {...result, rows, needsChecks, needsStatuses, declared, pending, ambiguous,
+    return {...result, rows, categories, needsChecks, needsStatuses, declared, pending, ambiguous,
       issues: [...new Set([...errors, ...issues])], blocked: errors.length > 0};
   }
 
-  return {format, ordered, write, read, importGaps, totalsIssue};
+  return {format, ordered, write, read, readFragment, groupHeading, importGaps, totalsIssue};
 })();
