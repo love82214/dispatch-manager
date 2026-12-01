@@ -31,6 +31,9 @@ class BrowserRegression(BrowserCase):
                 expect(page.locator('.bottom-nav')).to_have_css('position', 'fixed')
                 navigate(page, 'settings')
                 expect(page.locator('#checkVersion')).to_be_visible()
+                page.locator('#reportSettings summary').click()
+                page.locator('#vehicleSettings summary').click()
+                expect(page.locator('#formatPreview')).to_contain_text('派車確認表')
                 self.assertTrue(page.locator('#checkVersion').evaluate("""button => {
                   const style = getComputedStyle(button);
                   return style.color !== style.backgroundColor;
@@ -67,6 +70,7 @@ class BrowserRegression(BrowserCase):
             page.locator('#importMode').select_option('replace')
             page.locator('#parse').click()
             expect(page.locator('#parseResult')).to_contain_text('辨識 5 輛')
+            page.locator('#importCheckPolicy').select_option('keep')
             page.once('dialog', lambda dialog: dialog.accept())
             page.locator('#apply').click()
             expect(page.locator('[data-check="軍1-00000"]')).to_be_checked()
@@ -182,6 +186,9 @@ class BrowserRegression(BrowserCase):
                 if page.locator('.bottom-nav').count():
                     navigate(page, 'settings')
                 baseline = stored_text(page)
+                if page.locator('#theme').count():
+                    page.locator('#theme').select_option('dark')
+                    page.locator('#fontSize').select_option('large')
                 backup = get_download(page, '#backup')
                 if page.locator('.bottom-nav').count():
                     navigate(page, 'dispatch')
@@ -199,7 +206,16 @@ class BrowserRegression(BrowserCase):
                 expect(page).to_have_title(f'每日派車管理 V{VERSION}', timeout=15000)
                 wait_cache(page, VERSION)
                 self.assertEqual(stored_text(page), baseline)
-                navigate(page, 'settings')
+                expect(page.locator('html')).to_have_css('color-scheme', 'dark')
+                expect(page.locator('html')).to_have_css('font-size', '19px')
+                expect(page.locator('#updateAnnouncement')).to_be_visible()
+                expect(page.locator('#announcementTitle')).to_have_text(page.locator('.changelog p').first.text_content())
+                if VERSION == '10.0':
+                    expect(page.locator('#announcementNotes li')).to_have_count(9)
+                page.locator('#openUpdateCenter').click()
+                expect(page.locator('.changelog')).to_have_attribute('open', '')
+                expect(page.locator('#updateUnread')).to_be_hidden()
+                expect(page.locator('#updateAnnouncement')).to_be_hidden()
                 self.assertEqual(get_download(page, '#backup'), backup)
                 page.locator('#checkVersion').click()
                 expect(page.locator('#versionStatus')).to_contain_text('已檢查更新')
@@ -209,12 +225,13 @@ class BrowserRegression(BrowserCase):
                 page = context.new_page()
                 page.goto(self.server.url)
                 expect(page).to_have_title(f'每日派車管理 V{VERSION}')
+                expect(page.locator('#updateAnnouncement')).to_be_hidden()
                 expect(page.locator('.bottom-nav')).to_have_css('position', 'fixed')
                 wait_cache(page, VERSION)
                 self.assertEqual(stored_text(page), baseline)
                 navigate(page, 'records')
                 page.locator(f'[data-preview-date="{TODAY}"]').click()
-                expect(page.locator('#historyText')).to_contain_text('【虛構任務：1輛】\n虛構測試組｜軍T 1\n☑ 軍T-00000')
+                expect(page.locator('#historyText')).to_contain_text('虛構任務：1輛\n虛構測試組\n軍T-00000')
                 navigate(page, 'dispatch')
                 page.locator('#startReview').click()
                 page.locator('#confirmReview').click()

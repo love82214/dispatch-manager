@@ -101,7 +101,7 @@ label > :is(input:not([type="checkbox"]), select), label + :is(input, select, te
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; grid-column: 1/-1; }
 .metric { display: grid; gap: .15rem; text-align: center; padding: .45rem .12rem; border-radius: .5rem; background: #ffffff14; }
 .metric b { font-size: 1.25rem; line-height: 1.1; }
-.metric span { font-size: .8rem; }
+.metric span { font-size: .8rem; overflow-wrap: anywhere; }
 .secondary { grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr)); }
 .secondary .metric { background: var(--soft); }
 .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
@@ -210,3 +210,17 @@ dialog::backdrop { background: #0b1b14a0; }
 #storageBanner .row:not(:has(button:not([hidden]))) { display: none; }
 #storageBanner .row { margin-top: .35rem; }
 #editorStorage { margin-bottom: .35rem; }
+fieldset {
+  min-inline-size: 0;
+  margin-inline: 0;
+  padding: .65rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+}
+legend { padding-inline: .2rem; font-weight: 650; }
+.choice { display: flex; align-items: center; gap: .35rem; min-height: 44px; }
+.choices { display: flex; flex-wrap: wrap; gap: 0 .65rem; }
+.catalog-entry { padding-block: .4rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.catalog-entry small { display: block; }
+.report-preview { border-top: 1px solid var(--line); padding-top: .6rem; }
+.update-notes { margin-block: .5rem; padding-inline-start: 1.25rem; font-size: .9rem; }
