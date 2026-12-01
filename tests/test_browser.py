@@ -159,9 +159,11 @@ class BrowserRegression(BrowserCase):
             self.assertEqual(json.loads(exported), persisted(page))
 
     def test_taiwan_midnight_does_not_erase_previous_dates(self):
-        midnight = NOW.replace(hour=23, minute=59, second=57)
+        midnight = NOW.replace(hour=23, minute=59, second=30)
         with self.app(seed=FIXTURE_TEXT, time=midnight, ticking=True) as (page, _):
-            page.clock.fast_forward(5000)
+            wait_cache(page, VERSION)
+            expect(page.locator('#workDate')).to_have_value(TODAY)
+            page.clock.fast_forward(35000)
             expect(page.locator('#workDate')).to_have_value(TOMORROW)
             expect(page.locator('#recordStatus')).to_be_visible()
             self.assertEqual(stored_text(page), FIXTURE_TEXT)
@@ -212,7 +214,7 @@ class BrowserRegression(BrowserCase):
                 self.assertEqual(stored_text(page), baseline)
                 navigate(page, 'records')
                 page.locator(f'[data-preview-date="{TODAY}"]').click()
-                expect(page.locator('#historyText')).to_contain_text('任務 虛構任務：1輛\n虛構測試組｜☑ 軍T-00000')
+                expect(page.locator('#historyText')).to_contain_text('【虛構任務：1輛】\n虛構測試組｜軍T 1\n☑ 軍T-00000')
                 navigate(page, 'dispatch')
                 page.locator('#startReview').click()
                 page.locator('#confirmReview').click()
