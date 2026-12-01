@@ -185,7 +185,7 @@ class RosterRegression(BrowserCase):
         row = vehicle('軍2-00000', '其他', checked=True, status='待命', task='虛構任務\n第二行',
                       note='虛構備註', rule={'mon': '虛構週一', 'week': '虛構平日'})
         original = dict(FIXTURE, rows=[row])
-        for tag, button in (('v9.5', '#export'), ('v9.6', '#exportFull'), ('v9.7', '#exportFull')):
+        for tag, button in (('v9.5', '#export'), ('v9.6', '#exportFull'), ('v9.7', '#exportFull'), ('v9.8', '#exportFull')):
             with self.subTest(tag=tag), runtime_at(tag) as previous:
                 with self.app(seed=json.dumps(original), previous=previous) as (page, _):
                     navigate(page, 'records')
@@ -236,9 +236,6 @@ class ReportSummary(BrowserCase):
         expected_totals = [
             f'{day} 派車確認表', COMPACT_MODE,
             '列管31輛 / 應派27輛 / 已派0輛 / 未確認27輛',
-            '不派：4輛',
-            '任務 消防編組：3輛',
-            '左車長、右駕駛',
         ]
         for width in (320, 390, 430):
             with self.subTest(width=width), self.app(
@@ -254,12 +251,14 @@ class ReportSummary(BrowserCase):
                 preview = page.locator('#historyText')
                 expect(preview).to_be_visible()
                 body = preview.text_content()
-                head, roster = body.split('\n\n', 1)
-                summary = head.splitlines()
-                prefix = '虛構手機測試排組｜☐ '
-                self.assertEqual([line for line in summary if not line.startswith(prefix)], expected_totals)
-                self.assertEqual([line.removeprefix(prefix).split()[0] for line in summary if line.startswith(prefix)],
-                                 [f'軍T-{index:05d}' for index in (27, 28, 29, 30, 0, 1, 2)])
+                head, roster = body.split(f'\n{CREW}\n\n', 1)
+                preamble, unavailable, task = head.strip().split('\n\n')
+                self.assertEqual(preamble.splitlines(), expected_totals)
+                for block, label, indices in ((unavailable, '不派', range(27, 31)), (task, '消防編組', range(3))):
+                    lines = block.splitlines()
+                    self.assertEqual(lines[:2], [f'【{label}：{len(indices)}輛】', f'虛構手機測試排組｜軍T {len(indices)}'])
+                    self.assertEqual([line.split()[1] for line in lines[2:]], [f'軍T-{i:05d}' for i in indices])
+                    self.assertTrue(all(line.startswith('☐ ') and '任務：' not in line and '（不派）' not in line for line in lines[2:]))
                 self.assertEqual(roster.splitlines()[0], '虛構手機測試排組｜軍T 24')
                 self.assertEqual([line.split()[1] for line in roster.splitlines()[1:]],
                                  [f'軍T-{index:05d}' for index in range(3, 27)])
@@ -286,12 +285,12 @@ class ReportSummary(BrowserCase):
                     page.locator('#copyPending').click()
                     expect(fallback).not_to_have_value(body)
                     pending = fallback.input_value()
-                    summary = pending.split('\n\n', 1)[0].splitlines()
-                    self.assertEqual([line for line in summary if not line.startswith(prefix)], [
+                    preamble, pending_sections = pending.split('\n\n', 1)
+                    self.assertEqual(preamble.splitlines(), [
                         f'{day} 派車確認表', COMPACT_MODE, '統計範圍：正常派車且未確認的車輛',
                         '列管27輛 / 應派27輛 / 已派0輛 / 未確認27輛',
-                        '任務 消防編組：3輛', '左車長、右駕駛',
                     ])
+                    self.assertIn('【消防編組：3輛】\n虛構手機測試排組｜軍T 3', pending_sections)
                     self.assertEqual(pending.count('☐ 軍T-00000'), 1)
                     self.assertNotIn('軍T-00027', pending)
                     page.evaluate('window.fixtureRejectClipboard = false')
@@ -328,13 +327,14 @@ if (!localStorage.getItem(keyForDisplay)) {
             compact = preview.text_content()
             summary, roster = compact.split(f'\n{CREW}\n', 1)
             self.assertIn('列管7輛 / 應派3輛 / 已派1輛 / 未確認2輛', summary)
-            status_summary, task_summary = summary.split(f'\n任務 {task}：5輛\n', 1)
-            special = '保｜☑ 軍2-00000 虛構車長、虛構駕駛（待命） 任務：虛構訓練任務 備註：虛構固定備註'
-            pending_detail = '保｜☐ 軍1-00000 虛構車長、虛構駕駛 任務：虛構訓練任務 備註：虛構固定備註'
-            status_details = status_summary.split('\n待命：4輛\n', 1)[1].splitlines()
-            self.assertEqual(status_details[0], special)
-            self.assertEqual([line.split('｜', 1)[0] for line in status_details], ['保', '營', '其他', '虛構末組'])
-            self.assertEqual(task_summary.splitlines(), [special, pending_detail, *status_details[1:]])
+            status_summary, task_summary = summary.split(f'\n【{task}：5輛】\n', 1)
+            special = '☑ 軍2-00000 虛構車長、虛構駕駛 備註：虛構固定備註'
+            pending_detail = '☐ 軍1-00000 虛構車長、虛構駕駛 備註：虛構固定備註'
+            status_details = status_summary.split('\n【待命：4輛】\n', 1)[1].strip().splitlines()
+            self.assertEqual(status_details[:2], ['保｜悍馬 1', special])
+            self.assertEqual([line for line in status_details if '｜' in line],
+                             ['保｜悍馬 1', '營｜悍馬 1', '其他｜悍馬 1', '虛構末組｜悍馬 1'])
+            self.assertEqual(task_summary.strip().splitlines(), ['保｜悍馬 1、輕戰 1', special, pending_detail, *status_details[2:]])
             self.assertEqual([line for line in roster.splitlines() if '｜' in line], ['保｜中戰 1', '其他｜悍馬 1'])
             self.assertEqual([line.split()[1] for line in roster.splitlines() if line.startswith(('☑', '☐'))],
                              ['軍3-00000', '軍2-00004'])
@@ -347,7 +347,8 @@ if (!localStorage.getItem(keyForDisplay)) {
             navigate(page, 'records')
             full = preview.text_content()
             full_summary, full_roster = full.split(f'\n{CREW}\n', 1)
-            self.assertEqual(full_summary, summary.replace(f'\n{COMPACT_MODE}', '', 1))
+            self.assertIn('待命：4輛\n保｜☑ 軍2-00000 虛構車長、虛構駕駛（待命） 任務：虛構訓練任務', full_summary)
+            self.assertIn(f'任務 {task}：5輛', full_summary)
             self.assertEqual([line.split('｜', 1)[0] for line in full_roster.splitlines() if '｜' in line],
                              ['保', '營', '其他', '虛構末組'])
             self.assertEqual({line.split()[1] for line in full_roster.splitlines() if line.startswith(('☑', '☐'))},
@@ -397,9 +398,11 @@ if (!localStorage.getItem(keyForDisplay)) {
                     expect(page.locator('#toast')).to_have_text('已複製')
                     pending = page.evaluate('window.fixtureClipboardText')
                     head, _, roster = pending.partition(CREW)
-                    self.assertEqual([line for line in head.splitlines() if line != COMPACT_MODE and '｜' not in line], [
+                    self.assertEqual([line for line in head.splitlines() if line and line != COMPACT_MODE
+                                      and '｜' not in line and not line.startswith('☐ ')], [
                         f'{TODAY} 派車確認表', '統計範圍：正常派車且未確認的車輛',
-                        '列管1輛 / 應派1輛 / 已派0輛 / 未確認1輛', f'任務 {task}：1輛',
+                        '列管1輛 / 應派1輛 / 已派0輛 / 未確認1輛',
+                        f'【{task}：1輛】' if mode == 'compact' else f'任務 {task}：1輛',
                     ])
                     self.assertNotIn('軍1-00001', pending)
                     self.assertNotIn('軍2-00000', pending)
@@ -480,7 +483,9 @@ if (!localStorage.getItem(keyForDisplay)) {
             special,
             vehicle('軍1-00000', '營', checked=True, task='', note='虛構無任務\n虛構備註續行'),
             vehicle('軍3-00000', '其他', task='虛構僅任務', note=''),
-            vehicle('軍8-00000', '虛構｜車組', status='空車', captain='', driver='', task=''),
+            vehicle('軍8-00000', '虛構｜車組', status='空車', captain='', driver='', task='', note=''),
+            vehicle('軍1-00001', '其他', status='不派', task='待命'),
+            vehicle('軍2-00001', '其他', task='任務 待命\\虛構'),
         ]
         original = dict(FIXTURE, rows=rows)
         baseline = json.dumps(original, ensure_ascii=False)
@@ -492,6 +497,10 @@ if (!localStorage.getItem(keyForDisplay)) {
             summary, roster = compact.split(f'\n{CREW}\n', 1)
             self.assertEqual(summary.count('軍2-00000'), 2)
             self.assertIn('↳ 左車長、右駕駛', summary)
+            self.assertIn('【空車：1輛】\n虛構｜車組｜野救 1\n☐ 軍8-00000\n', summary)
+            self.assertIn('【任務 待命：1輛】', summary)
+            self.assertIn('【任務 任務 待命\\\\虛構：1輛】', summary)
+            self.assertFalse(any('任務：' in line for line in summary.splitlines() if line.startswith(('☑', '☐'))))
             self.assertEqual([line for line in roster.splitlines() if '｜' in line], ['營｜輕戰 1'])
             self.assertIn('☑ 軍1-00000', roster)
             self.assertNotRegex(compact, r'【派車管理完整名單 v1】|【原始欄位・供重新匯入】|"checked":')
@@ -511,7 +520,7 @@ if (!localStorage.getItem(keyForDisplay)) {
             # Sharing apps can remove the title and normalize line endings.
             shared = compact.split('\n', 1)[1].replace('\n', '\r\n')
             show_import(page, shared)
-            expect(page.locator('#parseResult')).to_contain_text('辨識 4 輛｜排除軍9 0 輛')
+            expect(page.locator('#parseResult')).to_contain_text('辨識 6 輛｜排除軍9 0 輛')
             expect(page.locator('#importWarning')).to_be_hidden()
             self.assertEqual(stored_text(page), baseline)
             apply_import(page)
@@ -521,16 +530,152 @@ if (!localStorage.getItem(keyForDisplay)) {
             expected = [{key: value for key, value in row.items() if key != 'rule'} for row in rows]
             self.assertEqual(sorted(imported, key=lambda row: row['id']), sorted(expected, key=lambda row: row['id']))
 
-    def test_compact_report_merges_consistent_copies_and_blocks_conflicts_or_missing_rows(self):
+    def test_grouped_compact_import_blocks_field_conflicts_and_inconsistent_statistics(self):
+        original = dict(FIXTURE, rows=[
+            vehicle('軍2-00000', '保', checked=True, status='待命', task='虛構共用任務'),
+            vehicle('軍1-00000', '營', task=''),
+        ])
+        baseline = json.dumps(original, ensure_ascii=False)
+        with self.app(seed=baseline) as (page, _):
+            navigate(page, 'records')
+            _, contents = get_download(page, '#export')
+            report = contents.decode('utf-8-sig')
+            entry = next(line for line in report.splitlines() if line.startswith('☑ 軍2-00000 '))
+            cases = (
+                (entry, entry.replace('☑', '☐'), '軍2-00000 的勾選有衝突'),
+                (entry, entry.replace('虛構固定備註', '虛構另一筆備註'), '軍2-00000 的備註有衝突'),
+                (entry, entry.replace('虛構車長、虛構駕駛', '虛構車長、虛構駕駛（正常派車）'), '須由分類標題提供'),
+                ('保｜悍馬 1', '營｜悍馬 1', '軍2-00000 的排組有衝突'),
+                ('保｜悍馬 1', '保｜輕戰 1', '排組「保」的車種小計與實際車輛不符'),
+                ('【待命：1輛】', '【待命：2輛】', '分類「待命」標示 2 輛，辨識到 1 輛'),
+                ('未確認1輛', '未確認2輛', '統計與車輛明細不符'),
+                ('營｜輕戰 1\n☐ 軍1-00000', '營｜輕戰 1\n☐ 軍9-00000', '報表列管 2 輛，辨識到 1 輛'),
+                (f'\n{CREW}\n', '\n', '找不到完整的列管統計與「左車長、右駕駛」分隔列'),
+            )
+            for before, after, warning in cases:
+                with self.subTest(warning=warning):
+                    self.assertIn(before, report)
+                    show_import(page, report.replace(before, after, 1))
+                    expect(page.locator('#importWarning')).to_contain_text(warning)
+                    expect(page.locator('#apply')).to_be_disabled()
+                    self.assertEqual(stored_text(page), baseline)
+
+            # Two different status or task headings cannot both assign the same field.
+            for heading, conflicting in (('【待命：1輛】', '【不派：1輛】'), ('【虛構共用任務：1輛】', '【虛構另一任務：1輛】')):
+                extra = f'{conflicting}\n保｜悍馬 1\n{entry}\n\n'
+                show_import(page, report.replace(heading, extra + heading, 1))
+                expect(page.locator('#importWarning')).to_contain_text('有衝突，請人工核對')
+                expect(page.locator('#apply')).to_be_disabled()
+                self.assertEqual(stored_text(page), baseline)
+
+            show_import(page, report.replace('軍2-00000', '軍２－０００００', 1))
+            expect(page.locator('#parseResult')).to_contain_text('辨識 2 輛')
+            expect(page.locator('#importWarning')).to_be_hidden()
+            expect(page.locator('#apply')).to_be_enabled()
+
+    def test_compact_roster_without_classifications_still_checks_type_counts(self):
+        seed = json.dumps(dict(FIXTURE, rows=[
+            vehicle('軍1-00000', '保', checked=True, task=''),
+            vehicle('軍2-00000', '保', task=''),
+        ]), ensure_ascii=False)
+        with self.app(seed=seed) as (page, _):
+            navigate(page, 'records')
+            _, contents = get_download(page, '#export')
+            report = contents.decode('utf-8-sig')
+            self.assertNotIn('【', report)
+            self.assertIn('保｜輕戰 1、悍馬 1', report)
+            show_import(page, report.replace('保｜輕戰 1、悍馬 1', '保｜中戰 1、悍馬 1'))
+            expect(page.locator('#importWarning')).to_contain_text('排組「保」的車種小計與實際車輛不符')
+            expect(page.locator('#apply')).to_be_disabled()
+            show_import(page, report)
+            expect(page.locator('#importWarning')).to_be_hidden()
+            expect(page.locator('#apply')).to_be_enabled()
+            self.assertEqual(stored_text(page), seed)
+
+    def test_output_validation_checks_rendered_ids_classifications_types_and_pending_scope(self):
+        rows = [
+            vehicle('軍2-00000', '保', checked=True, status='待命', task='虛構共用任務'),
+            vehicle('軍1-00000', '營', task='', checked=True),
+            vehicle('軍1-00001', '營', task=''),
+            vehicle('軍3-00000', '營', task=''),
+        ]
+        baseline = json.dumps(dict(FIXTURE, rows=rows), ensure_ascii=False)
+        with self.app(seed=baseline, init=CAPTURE_CLIPBOARD) as (page, _):
+            navigate(page, 'records')
+            page.locator('#copy').click()
+            expect(page.locator('#toast')).to_have_text('已複製')
+            previous_text = page.evaluate('window.fixtureClipboardText')
+            page.evaluate('window.fixtureRejectClipboard = true')
+            page.locator('#copy').click()
+            expect(page.locator('#copyFallback')).to_be_visible()
+            page.evaluate('''() => {
+                window.fixtureDownloads = [];
+                download = name => window.fixtureDownloads.push(name);
+                window.originalRowText = rosterVehicleText;
+                rosterVehicleText = (car, options) => window.originalRowText(car, options)
+                    .replace('軍2-00000', '軍2-00009');
+            }''')
+            page.locator('#copy').click()
+            expect(page.locator('#toast')).to_contain_text('整份報表的車號或排組與來源資料不符')
+            expect(page.locator('#copyFallback')).to_be_hidden()
+            expect(page.locator('#copyFallback')).to_have_value('')
+            page.locator('#export').click()
+            page.locator(f'[data-preview-date="{TODAY}"]').click()
+            expect(page.locator('#historyText')).to_contain_text('報表預覽已停止')
+            navigate(page, 'overview')
+            page.locator('[data-quick="export"]').click()
+            expect(page.locator('#toast')).to_contain_text('報表輸出已停止')
+            self.assertEqual(page.evaluate('window.fixtureDownloads'), [])
+
+            page.evaluate('''() => {
+                rosterVehicleText = window.originalRowText;
+                window.originalTaskGroups = taskGroups;
+                taskGroups = () => new Map();
+            }''')
+            navigate(page, 'records')
+            page.locator('#copy').click()
+            expect(page.locator('#toast')).to_contain_text('報表缺少派遣狀態或任務分類')
+            page.evaluate('''() => {
+                taskGroups = window.originalTaskGroups;
+                window.originalPending = filters.pending;
+                filters.pending = () => true;
+            }''')
+            page.locator('#copyPending').click()
+            expect(page.locator('#toast')).to_contain_text('整份報表的車號或排組與來源資料不符')
+            page.evaluate('''() => {
+                filters.pending = window.originalPending;
+                const original = vehicleCounts;
+                vehicleCounts = (cars, names) => {
+                    const totals = original(cars, names);
+                    if (totals.has('輕戰') && totals.has('中戰')) {
+                        totals.set('輕戰', 1);
+                        totals.set('中戰', 2);
+                    }
+                    return totals;
+                };
+            }''')
+            for mode in ('compact', 'full', 'counts'):
+                with self.subTest(mode=mode):
+                    navigate(page, 'settings')
+                    page.locator('#reportDetails').select_option(mode)
+                    navigate(page, 'records')
+                    page.locator('#copy').click()
+                    expect(page.locator('#toast')).to_contain_text('排組「營」的車種小計與實際車輛不符')
+            self.assertEqual(page.evaluate('window.fixtureClipboardText'), previous_text)
+            self.assertEqual(stored_text(page), baseline)
+
+    def test_v98_compact_report_merges_consistent_copies_and_blocks_conflicts_or_missing_rows(self):
         rows = [
             vehicle('軍2-00000', '保', checked=True, status='待命', task='虛構共用任務'),
             vehicle('軍1-00000', '營', task=''),
         ]
         original = dict(FIXTURE, rows=rows)
         baseline = json.dumps(original, ensure_ascii=False)
+        with runtime_at('v9.8') as previous:
+            with self.app(seed=baseline, previous=previous) as (page, _):
+                navigate(page, 'records')
+                _, contents = get_download(page, '#export')
         with self.app(seed=baseline) as (page, _):
-            navigate(page, 'records')
-            _, contents = get_download(page, '#export')
             compact = contents.decode('utf-8-sig')
             divider = f'\n{CREW}\n'
             summary, roster = compact.split(divider, 1)
