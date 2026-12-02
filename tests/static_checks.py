@@ -59,9 +59,11 @@ def run(base):
     require(manifest['start_url'] == './' and manifest['scope'] == './', 'PWA path or scope changed')
     for icon in manifest['icons']:
         require(asset_path(icon['src']) in files, 'An icon is not available offline')
+    for name in sorted(file for file in files if file.endswith('.js')):
+        source = (ROOT / name).read_text(encoding='utf-8')
+        require(set(re.findall(r"\$\(['\"]([^'\"]+)['\"]\)", source)) <= set(ids),
+                f'{name} references a missing HTML id')
     app = (ROOT / 'app.js').read_text(encoding='utf-8')
-    require(set(re.findall(r"\$\(['\"]([^'\"]+)['\"]\)", app)) <= set(ids),
-            'JavaScript references a missing HTML id')
     require("const KEY='dispatch-mobile-v5-local'" in app, 'The existing localStorage key changed')
     require('const raw=``;' in app, 'The default roster must be empty')
     print(f"V{info['version']}: JavaScript, HTML, CSS, CSP, manifest, offline assets and version checks passed")

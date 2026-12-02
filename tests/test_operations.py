@@ -6,7 +6,7 @@ from playwright.sync_api import expect
 
 from tests.browser_support import (
     DENY_WRITES, ENGINE, FICTIONAL_ROW, FIXTURE, FIXTURE_TEXT, NOW, TODAY, TOMORROW, VERSION, YESTERDAY,
-    BrowserCase, assert_stats, get_download, hold_write_lock, navigate, open_copy, open_details,
+    BrowserCase, assert_stats, get_download, hold_write_lock, learned_people, navigate, open_copy, open_details,
     persisted, stored_text, wait_cache, wait_for_writes, warn,
 )
 from tests.test_roster import CAPTURE_CLIPBOARD, apply_import, show_import
@@ -41,6 +41,8 @@ def commit_batch(page):
 
 
 def clipboard(page, action):
+    if action in ('#copyPending', '#copyFiltered', '#copyNotDispatched', '#copyTaskSummary'):
+        open_details(page, 'copyMore')
     page.locator(action).click()
     expect(page.locator('#toast')).to_have_text('已複製')
     expect(page.locator('#copyDialog')).to_be_hidden()
@@ -151,12 +153,13 @@ class BatchOperations(BrowserCase):
             expect(page.locator('#batchDiff')).to_contain_text('虛構週中車長')
             expect(page.locator('#batchDiff')).to_contain_text('固定名單缺少可套用的駕駛')
             commit_batch(page)
+            book = learned_people(ALPHA['id'], '虛構週中車長')
             self.assertEqual(persisted(page), dict(original, rows=[
                 dict(ALPHA, captain='虛構週中車長', checked=False), *ROWS[1:]
-            ]))
+            ], crewDirectory=book))
             page.locator('#undoReview').click()
             expect(page.locator('#reviewUndo')).to_be_hidden()
-            self.assertEqual(persisted(page), original)
+            self.assertEqual(persisted(page), dict(original, crewDirectory=book))
 
     def test_individual_quick_edits_stage_changes_until_save(self):
         daily = dict(ALPHA, note=' 虛構換行\r\n備註 ')
@@ -183,7 +186,8 @@ class BatchOperations(BrowserCase):
             expect(page.locator('#eDriver')).to_have_value(daily['driver'])
             page.locator('#editForm footer button').click()
             expect(page.locator('#editor')).to_be_hidden()
-            self.assertEqual(persisted(page), dict(original, rows=[dict(daily, captain='虛構固定車長', checked=False)]))
+            self.assertEqual(persisted(page), dict(original, rows=[dict(daily, captain='虛構固定車長', checked=False)],
+                                                  crewDirectory=learned_people(daily['id'], '虛構固定車長')))
 
     def test_failed_multi_field_cleanup_has_no_partial_save(self):
         original = dict(FIXTURE, rows=[dict(ALPHA, captain='虛構車長(只27')])
@@ -225,7 +229,8 @@ class CrewDataChecks(BrowserCase):
             self.assertEqual(persisted(page)['history'], original['history'])
             page.locator('#undoAuditBatch').click()
             expect(page.locator('#undoAuditBatch')).to_be_hidden()
-            self.assertEqual(persisted(page), original)
+            self.assertEqual(persisted(page), dict(original, crewDirectory=learned_people(
+                suspect['id'], '虛構甲（副班長）', '虛構駕駛')))
 
     def test_audit_deferral_and_locate_do_not_change_roster(self):
         raw = json.dumps(dict(FIXTURE, rows=[dict(ALPHA, driver='虛構駕駛（未辨識')]))

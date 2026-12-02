@@ -8,7 +8,7 @@ from playwright.sync_api import expect
 from tests.browser_support import (
     open_details, open_copy,
     DENY_WRITES, FICTIONAL_ROW, FIXTURE, FIXTURE_TEXT, NOW, TODAY, TOMORROW, VERSION, YESTERDAY, BrowserCase,
-    assert_stats, get_download, navigate, persisted, restore, runtime_at, stored_text, wait_cache,
+    assert_stats, get_download, learned_people, navigate, persisted, restore, runtime_at, stored_text, wait_cache,
 )
 
 
@@ -121,7 +121,11 @@ class RosterRegression(BrowserCase):
             apply_import(page, accept=False)
             self.assertEqual(stored_text(page), baseline)
             apply_import(page)
-            self.assertEqual(persisted(page), dict(original, history={**FIXTURE['history'], TOMORROW: rows}))
+            result = persisted(page)
+            book = result.pop('crewDirectory')
+            self.assertEqual(result, dict(original, history={**FIXTURE['history'], TOMORROW: rows}))
+            names = {entry['name'] for entry in book}
+            self.assertEqual(names, {row[field] for row in rows for field in ('captain', 'driver') if row[field]})
 
             expected_groups = ['保', '衛', '無', '空車', custom]
             navigate(page, 'overview')
@@ -236,7 +240,8 @@ class RosterRegression(BrowserCase):
                     expect(page.locator('#parseResult')).to_contain_text('無：1 輛')
                     expect(page.locator('#importWarning')).to_be_hidden()
                     apply_import(page)
-                    self.assertEqual(persisted(page), original)
+                    self.assertEqual(persisted(page), dict(original, crewDirectory=learned_people(
+                        row['id'], row['captain'], row['driver'])))
 
     def test_add_and_edit_menu_offer_unassigned_before_empty_unit(self):
         with self.app(seed=FIXTURE_TEXT) as (page, _):
@@ -333,6 +338,7 @@ class ReportSummary(BrowserCase):
             self.assertEqual(ordinary[1].decode('utf-8-sig'), text)
             navigate(page, 'overview')
             page.locator('[data-quick="export"]').click()
+            open_details(page, 'copyMore')
             self.assertEqual(get_download(page, '[data-export-report]'), ordinary)
             page.locator('#copyDialog button[type=submit]').click()
             navigate(page, 'records')
@@ -345,6 +351,7 @@ class ReportSummary(BrowserCase):
             page.locator('#copy').click()
             expect(page.locator('#copyFallback')).to_have_value(text)
             open_copy(page)
+            open_details(page, 'copyMore')
             page.locator('#copyPending').click()
             pending = page.locator('#copyFallback').input_value()
             self.assertEqual(pending.splitlines()[:3], [
@@ -355,6 +362,7 @@ class ReportSummary(BrowserCase):
             self.assertNotIn('軍2-00001', pending)
             page.evaluate('window.fixtureRejectClipboard = false')
             open_copy(page)
+            open_details(page, 'copyMore')
             page.locator('#copyPending').click()
             expect(page.locator('#toast')).to_have_text('已複製')
             self.assertEqual(page.evaluate('window.fixtureClipboardText'), pending)
@@ -571,12 +579,14 @@ class ReportSummary(BrowserCase):
                     expect(page.locator('#toast')).to_contain_text('報表輸出已停止')
                     navigate(page, 'overview')
                     page.locator('[data-quick="export"]').click()
+                    open_details(page, 'copyMore')
                     page.locator('[data-export-report]').click()
                     expect(page.locator('#copyMessage')).to_contain_text('報表輸出已停止')
                     page.locator('#copyDialog button[type=submit]').click()
                     navigate(page, 'records')
             page.evaluate("window.fixtureCorruption = ['列管2輛', '列管3輛']")
             open_copy(page)
+            open_details(page, 'copyMore')
             page.locator('#copyPending').click()
             expect(page.locator('#copyMessage')).to_contain_text('報表輸出已停止')
             page.locator('#copyDialog button[type=submit]').click()

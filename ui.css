@@ -168,12 +168,16 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .bottom-nav { grid-template-columns: repeat(5, minmax(0,1fr)); }
 .shortcut-bar { grid-template-columns: repeat(4, minmax(0,1fr)); padding-bottom: .3rem; border-bottom: 1px solid var(--line); margin-bottom: .3rem; }
 .shortcut-bar button { font-size: .8rem; line-height: 1.2; }
-.copy-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.daily-actions, .copy-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; }
+.daily-actions button, .copy-options button { padding-inline: .35rem; }
+.copy-options button { font-size: .9rem; }
+#copyOptions button { text-align: start; padding-inline: .6rem; background: var(--soft); }
+#copyMore { border-top: 1px solid var(--line); }
 .bottom-nav button { border-color: transparent; font-size: .8rem; padding: .2rem .1rem; }
 .bottom-nav span { display: block; font-size: 1.1rem; line-height: 1.2; }
 dialog {
   position: fixed;
-  inset: auto 0 0;
+  inset: auto 0 var(--dialog-offset, 0px);
   margin: 0 auto;
   width: min(100%, 36rem);
   max-width: none;
@@ -188,7 +192,7 @@ dialog {
 }
 dialog::backdrop { background: #0b1b14a0; }
 .compact-dialog {
-  inset: 0;
+  inset: 0 0 var(--dialog-offset, 0px);
   width: min(calc(100% - 1.5rem), 36rem);
   margin: auto;
   padding: 1rem;
@@ -208,6 +212,22 @@ dialog::backdrop { background: #0b1b14a0; }
 #editorDiff:empty, #editorMessage:empty, #batchError:empty, #copyMessage:empty { display: none; }
 .input-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .35rem; }
 .input-action button { font-size: .8rem; padding-inline: .35rem; }
+.person-suggestions { grid-column: 1/-1; max-height: 8.25rem; overflow: auto; border: 1px solid var(--line); border-radius: .55rem; }
+.person-suggestions button { display: block; width: 100%; text-align: start; border: 0; border-radius: 0; overflow-wrap: anywhere; }
+.person-suggestions button + button { border-top: 1px solid var(--line); }
+.person-suggestions small { display: block; }
+.crew-table { white-space: normal; table-layout: fixed; }
+.crew-table :is(th, td) { padding: .3rem .2rem; text-align: start; overflow-wrap: anywhere; }
+.crew-table th small { display: block; font-weight: 400; }
+.crew-table .input-action button { padding-inline: .35rem; }
+#quickCrewPanel > div, #batchVehicleTools { min-width: 0; }
+.batch-unit { margin-top: .3rem; }
+#personImportList { padding-inline-start: 1.5rem; overflow-wrap: anywhere; }
+@media (max-width: 34rem) {
+  .crew-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .crew-table thead th:first-child { display: none; }
+  .crew-table tbody th { grid-column: 1/-1; }
+}
 #updateSettings > summary h2 { display: inline; font-size: inherit; margin-inline-end: .55rem; }
 #editorMessage { color: var(--warn); font-size: .85rem; }
 #toast { position: fixed; z-index: 3; inset: auto 1rem calc(var(--dock-height, 4.75rem + env(safe-area-inset-bottom)) + .3rem); margin-inline: auto; width: fit-content; max-width: calc(100% - 2rem); padding: .55rem .8rem; border-radius: .65rem; background: var(--hero); color: white; }

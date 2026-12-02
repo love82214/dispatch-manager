@@ -91,6 +91,7 @@ class BrowserRegression(BrowserCase):
             navigate(page, 'overview')
             expect(page.locator('#completionValue')).to_have_text('50%')
             page.locator('[data-quick="export"]').click()
+            open_details(page, 'copyMore')
             _, exported = get_download(page, '[data-export-report]')
             page.locator('#copyDialog button[type=submit]').click()
             self.assertIn('虛構備註', exported.decode('utf-8-sig'))
@@ -241,6 +242,11 @@ class BrowserRegression(BrowserCase):
                 expect(page.locator('#announcementTitle')).to_have_text(page.locator('.changelog p').first.text_content())
                 if VERSION == '10.3':
                     expect(page.locator('#announcementNotes li')).to_have_count(16)
+                if VERSION == '10.4':
+                    expect(page.locator('#announcementNotes li')).to_have_count(6)
+                    self.assertTrue(page.evaluate('''async () => (await Promise.all(
+                      ['crew-directory.js', 'roster-input.js', 'crew-workspace.js'].map(file =>
+                        caches.match(new URL(file, location.href))))).every(Boolean)'''))
                 page.locator('#openUpdateCenter').click()
                 expect(page.locator('.changelog')).to_have_attribute('open', '')
                 expect(page.locator('#updateUnread')).to_be_hidden()
