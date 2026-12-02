@@ -7,6 +7,7 @@ from playwright.sync_api import expect
 
 from scripts.release import ROOT, release_info, upgrade_ref
 from tests.browser_support import (
+    open_details,
     ENGINE, FIXTURE, FIXTURE_TEXT, NOW, PREVIOUS, ROSTER, TODAY, TOMORROW,
     VERSION, VIEWS, YESTERDAY, BrowserCase, assert_stats, get_download, navigate,
     persisted, restore, runtime_at, stored_text, wait_cache, wait_for,
@@ -26,13 +27,16 @@ class BrowserRegression(BrowserCase):
                     context.new_cdp_session(page).send('Emulation.setSafeAreaInsetsOverride', {
                         'insets': {'top': 47, 'bottom': 34, 'left': 0, 'right': 0}
                     })
-                    expect(page.locator('.bottom-nav')).to_have_css('padding-bottom', '40.4px')
+                    expect(page.locator('#bottomDock')).to_have_css('padding-bottom', '40.4px')
                     expect(page.locator('main')).to_have_css('padding-top', '47px')
-                expect(page.locator('.bottom-nav')).to_have_css('position', 'fixed')
+                expect(page.locator('#bottomDock')).to_have_css('position', 'fixed')
                 navigate(page, 'settings')
+                open_details(page, 'updateSettings')
                 expect(page.locator('#checkVersion')).to_be_visible()
                 page.locator('#reportSettings summary').click()
+                open_details(page, 'baseSettings')
                 page.locator('#vehicleSettings summary').click()
+                open_details(page, 'baseSettings')
                 page.locator('#taskSettings summary').click()
                 page.locator('#fixedSettings summary').click()
                 expect(page.locator('#fixedCount')).to_contain_text('固定名單')
@@ -43,7 +47,9 @@ class BrowserRegression(BrowserCase):
                   return style.color !== style.backgroundColor;
                 }"""))
                 original = stored_text(page)
+                open_details(page, 'displaySettings')
                 page.locator('#theme').select_option('dark')
+                open_details(page, 'displaySettings')
                 page.locator('#fontSize').select_option('large')
                 expect(page.locator('html')).to_have_css('color-scheme', 'dark')
                 expect(page.locator('html')).to_have_css('font-size', '19px')
@@ -84,15 +90,19 @@ class BrowserRegression(BrowserCase):
             expect(page.locator('[data-group="虛構甲組"]')).not_to_have_attribute('open', '')
             navigate(page, 'overview')
             expect(page.locator('#completionValue')).to_have_text('50%')
-            _, exported = get_download(page, '[data-quick="export"]')
+            page.locator('[data-quick="export"]').click()
+            _, exported = get_download(page, '[data-export-report]')
+            page.locator('#copyDialog button[type=submit]').click()
             self.assertIn('虛構備註', exported.decode('utf-8-sig'))
             page.locator('[data-unit="虛構甲組"]').click()
             expect(page.locator('#unit')).to_have_value('虛構甲組')
             expect(page.locator('[data-group="虛構乙組"]')).to_have_count(0)
+            open_details(page, 'filterPanel')
             page.locator('[data-filter="pending"]').click()
             expect(page.locator('[data-check]')).to_have_count(1)
             page.locator('[data-check]').click()
             expect(page.locator('[data-check]')).to_have_count(0)
+            open_details(page, 'filterPanel')
             page.locator('[data-filter="all"]').click()
             page.locator('[data-edit="軍2-00000"]').click()
             page.locator('#eDriver').fill('虛構新駕駛')
@@ -150,9 +160,11 @@ class BrowserRegression(BrowserCase):
             expect(page.locator('#workDate')).to_have_value(TODAY)
             navigate(page, 'settings')
             page.once('dialog', lambda dialog: dialog.dismiss())
+            open_details(page, 'safetySettings')
             page.locator('#reset').click()
             self.assertEqual(persisted(page)['rows'], FIXTURE['rows'])
             page.once('dialog', lambda dialog: dialog.accept())
+            open_details(page, 'safetySettings')
             page.locator('#reset').click()
             wait_for(lambda: persisted(page)['rows'] == FIXTURE['base'], 'Reset did not change the active date')
             legacy = json.loads(FIXTURE_TEXT)
@@ -164,6 +176,7 @@ class BrowserRegression(BrowserCase):
             expect(page.locator('#toast')).to_have_text('已還原備份')
             self.assertEqual(persisted(page)['rows'][0]['task'], '')
             self.assertEqual(persisted(page)['history'][YESTERDAY][0]['checked'], True)
+            open_details(page, 'safetySettings')
             _, exported = get_download(page, '#backup')
             self.assertEqual(json.loads(exported), persisted(page))
 
@@ -182,8 +195,12 @@ class BrowserRegression(BrowserCase):
 
     def test_old_version_auto_update_and_offline(self):
         previous_ref = upgrade_ref(release_info(), os.environ.get('UPGRADE_BASE_REF') or None)
+        source = dict(FIXTURE, taskCatalogue=[{'name': '虛構自訂保存任務', 'active': True}])
+        catalogue = {'vehicleCatalogue': {YESTERDAY: {'entries': [['T', '虛構保存車種']]}}}
+        init = ('if (!localStorage.getItem("dispatch-report-ui")) '
+                f'localStorage.setItem("dispatch-report-ui", {json.dumps(json.dumps(catalogue))});')
         with runtime_at(previous_ref) as previous:
-            with self.app(seed=FIXTURE_TEXT, previous=previous) as (page, context):
+            with self.app(seed=json.dumps(source), previous=previous, init=init) as (page, context):
                 expect(page).to_have_title(f'每日派車管理 V{PREVIOUS}')
                 wait_cache(page, PREVIOUS)
                 page.reload()
@@ -192,12 +209,14 @@ class BrowserRegression(BrowserCase):
                     navigate(page, 'settings')
                 baseline = stored_text(page)
                 if page.locator('#theme').count():
+                    open_details(page, 'displaySettings')
                     page.locator('#theme').select_option('dark')
                     page.locator('#fontSize').select_option('large')
                 if page.locator('#reportSettings').count():
                     page.locator('#reportSettings summary').click()
                     page.locator('[data-format="showMode"]').check()
                 report_prefs = page.evaluate("localStorage.getItem('dispatch-report-ui')")
+                open_details(page, 'safetySettings')
                 backup = get_download(page, '#backup')
                 if page.locator('.bottom-nav').count():
                     navigate(page, 'dispatch')
@@ -220,13 +239,15 @@ class BrowserRegression(BrowserCase):
                 expect(page.locator('html')).to_have_css('font-size', '19px')
                 expect(page.locator('#updateAnnouncement')).to_be_visible()
                 expect(page.locator('#announcementTitle')).to_have_text(page.locator('.changelog p').first.text_content())
-                if VERSION == '10.2':
-                    expect(page.locator('#announcementNotes li')).to_have_count(4)
+                if VERSION == '10.3':
+                    expect(page.locator('#announcementNotes li')).to_have_count(16)
                 page.locator('#openUpdateCenter').click()
                 expect(page.locator('.changelog')).to_have_attribute('open', '')
                 expect(page.locator('#updateUnread')).to_be_hidden()
                 expect(page.locator('#updateAnnouncement')).to_be_hidden()
+                open_details(page, 'safetySettings')
                 self.assertEqual(get_download(page, '#backup'), backup)
+                open_details(page, 'updateSettings')
                 page.locator('#checkVersion').click()
                 expect(page.locator('#versionStatus')).to_contain_text('已檢查更新')
                 # Disconnect the origin itself so the cached navigation is tested in both engines.
@@ -236,7 +257,7 @@ class BrowserRegression(BrowserCase):
                 page.goto(self.server.url)
                 expect(page).to_have_title(f'每日派車管理 V{VERSION}')
                 expect(page.locator('#updateAnnouncement')).to_be_hidden()
-                expect(page.locator('.bottom-nav')).to_have_css('position', 'fixed')
+                expect(page.locator('#bottomDock')).to_have_css('position', 'fixed')
                 wait_cache(page, VERSION)
                 self.assertEqual(stored_text(page), baseline)
                 navigate(page, 'records')
@@ -245,6 +266,8 @@ class BrowserRegression(BrowserCase):
                 navigate(page, 'dispatch')
                 page.locator('[data-edit]').click()
                 expect(page.locator('#eTaskChoice option', has_text='虛構歷史任務1')).to_have_count(1)
+                expect(page.locator('#eTaskChoice option', has_text='虛構自訂保存任務')).to_have_count(1)
+                expect(page.locator('#eType option').first).to_contain_text('虛構保存車種')
                 page.locator('#closeEditor').click()
                 page.locator('#startReview').click()
                 page.locator('#confirmReview').click()

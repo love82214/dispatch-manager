@@ -125,6 +125,20 @@ def navigate(page, view):
     expect(page.locator('#' + view)).to_be_visible()
 
 
+def open_details(page, *ids):
+    for name in ids:
+        section = page.locator('#' + name)
+        if section.count() and not section.evaluate('(element) => element.open'):
+            section.locator(':scope > summary').click()
+            expect(section).to_have_attribute('open', '')
+
+
+def open_copy(page):
+    if not page.locator('#copyDialog').is_visible():
+        page.locator('#openReportCopy').click()
+    expect(page.locator('#copyDialog')).to_be_visible()
+
+
 def stored_text(page):
     return page.evaluate('(key) => localStorage.getItem(key)', KEY)
 

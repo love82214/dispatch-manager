@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#153c33"><meta name="apple-mobile-web-app-capable" content="yes"><title>每日派車管理 V10.2</title><link rel="stylesheet" href="./ui.css"></head>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#153c33"><meta name="apple-mobile-web-app-capable" content="yes"><title>每日派車管理 V10.3</title><link rel="stylesheet" href="./ui.css"></head>
 <body>
 <main>
   <aside id="storageBanner" class="storage-banner" aria-label="本機資料警告" hidden>
@@ -9,10 +9,10 @@
       <button id="recoverStorage" type="button" hidden>匯入備份</button>
     </div>
   </aside>
-  <header class="masthead"><div class="row between"><h1>每日派車</h1><span class="edition">個人版 <strong>V10.2</strong></span></div></header>
+  <header class="masthead"><div class="row between"><h1>每日派車</h1><span class="edition">個人版 <strong>V10.3</strong></span></div></header>
   <aside id="updateAnnouncement" class="panel" aria-label="版本更新通知" hidden>
     <div class="row between"><strong id="announcementTitle" aria-live="polite"></strong><button id="dismissAnnouncement" type="button">關閉</button></div>
-    <ul id="announcementNotes" class="update-notes"></ul>
+    <details><summary>本版更新內容</summary><ul id="announcementNotes" class="update-notes"></ul></details>
     <button id="openUpdateCenter" type="button">查看版本更新紀錄</button>
   </aside>
   <section class="date-panel" aria-label="作業日期">
@@ -35,27 +35,43 @@
     <details class="panel"><summary>其他派遣狀態</summary><div id="secondaryMetrics" class="metric-grid secondary"></div></details>
     <details class="panel" id="overviewTypesPanel" hidden><summary>車種統計</summary><div id="overviewTypes" class="metric-grid secondary"></div></details>
     <section class="actions" aria-label="快捷操作">
-      <button type="button" data-quick="import">匯入名單</button><button type="button" data-quick="new">新增車輛</button><button type="button" data-quick="export">匯出結果</button>
+      <button type="button" data-quick="import">匯入名單</button><button type="button" data-quick="new">新增車輛</button><button type="button" data-quick="export">複製／匯出</button>
     </section>
+    <button type="button" id="openAudit" class="audit-summary" aria-controls="auditSettings"></button>
     <details id="warnings" class="panel warning" hidden><summary id="warningTitle"></summary><ul id="warning"></ul></details>
     <section class="panel"><h2>排組進度</h2><div id="groupProgress" class="stack"></div></section>
   </div>
 
   <div id="dispatch" data-page hidden>
     <section class="panel">
+      <div class="row between"><h2>派車清單</h2><button id="densityToggle" type="button" aria-pressed="false">精簡模式</button></div>
+      <label for="search">搜尋</label><input id="search" type="search" placeholder="車號、人員、任務或狀態">
+      <details id="filterPanel">
+        <summary>快速與進階篩選</summary>
+        <div class="field-grid">
+          <label>排組<select id="unit"></select></label><label>車種<select id="typeFilter"></select></label>
+          <label>任務<select id="taskFilter"></select></label><label>派遣狀態<select id="statusFilter"><option value="">全部狀態</option></select></label>
+          <label>確認狀態<select id="checkFilter"><option value="">全部確認狀態</option><option value="yes">已確認</option><option value="no">未確認</option></select></label>
+        </div>
+        <div class="filters" id="filters" aria-label="常用派車篩選">
+          <button type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button type="button" data-filter="pending" aria-pressed="false">未確認應派</button>
+          <button type="button" data-filter="done" aria-pressed="false">已派</button>
+          <button type="button" data-filter="special" aria-pressed="false">異動</button>
+          <button type="button" data-filter="empty" aria-pressed="false">空車</button>
+        </div>
+        <button id="clearFilters" type="button">一鍵清除篩選</button>
+      </details>
+      <p id="filterSummary" class="notice" aria-live="polite"></p>
       <div class="row between">
-        <h2>派車清單</h2>
-        <div class="row"><button id="startReview" type="button" disabled>重新核對派車</button><button id="newCar" class="primary" type="button">＋ 新增車輛</button></div>
+        <label class="choice"><input id="dispatchAutoHide" type="checkbox">確認後自動隱藏</label>
+        <button id="showAllCars" type="button" hidden>顯示全部車輛</button>
       </div>
-      <div id="reviewUndo" class="row between" hidden><p id="reviewUndoInfo" class="notice" role="status"></p><button id="undoReview" type="button">撤銷清除</button></div>
-      <div class="field-grid"><label>搜尋<input id="search" type="search" placeholder="車號、人員、任務或狀態"></label><label>排組<select id="unit"></select></label><label>車種<select id="typeFilter"></select></label><label>任務<select id="taskFilter"></select></label></div>
-      <div class="filters" id="filters" aria-label="派車篩選">
-        <button type="button" data-filter="all" aria-pressed="true">全部</button>
-        <button type="button" data-filter="pending" aria-pressed="false">未確認</button>
-        <button type="button" data-filter="done" aria-pressed="false">已派</button>
-        <button type="button" data-filter="special" aria-pressed="false">異動</button>
-        <button type="button" data-filter="empty" aria-pressed="false">空車</button>
+      <div class="row dispatch-tools">
+        <button id="expandUnits" type="button">全部展開</button><button id="collapseUnits" type="button">全部收合</button>
+        <span id="inlineShortcuts" class="row" hidden><button type="button" data-command="batch">批次操作</button><button type="button" data-command="copy">複製</button><button type="button" data-command="new">新增車輛</button></span>
       </div>
+      <div id="reviewUndo" class="row between" hidden><p id="reviewUndoInfo" class="notice" role="status"></p><button id="undoReview" type="button">撤銷上次批次操作</button></div>
     </section>
     <div id="dailyImportSlot">
       <details class="panel" id="importPanel">
@@ -111,7 +127,14 @@
   </div>
 
   <div id="statistics" data-page hidden>
-    <section class="panel"><h2>統計範圍</h2><label for="statMode" class="sr-only">統計範圍</label><select id="statMode" aria-label="統計範圍"><option value="all">全部列管</option><option value="normal">正常應派</option><option value="done">已確認正常派車</option><option value="pending">尚未確認正常派車</option><option value="other">另有任務</option><option value="notDispatched">不派</option></select></section>
+    <section class="panel">
+      <h2>統計範圍</h2>
+      <div class="field-grid">
+        <label for="statMode" class="sr-only">統計範圍</label><select id="statMode" aria-label="統計範圍"><option value="all">全部列管</option><option value="normal">正常應派</option><option value="done">已確認正常派車</option><option value="pending">尚未確認正常派車</option><option value="other">另有任務</option><option value="notDispatched">不派</option><option value="task">指定任務</option></select>
+        <label id="statTaskLabel" hidden>任務<select id="statTask"></select></label>
+      </div>
+      <div class="row"><button id="copyStats" type="button" data-copy-action="stats">複製各排組統計</button><button type="button" data-command="copy">複製選單</button></div>
+    </section>
     <div class="chart-grid">
       <section class="panel"><h2>車種數量</h2><div id="typeChart" class="stack"></div></section>
       <section class="panel"><h2>任務分類</h2><div id="taskStats" class="stack"></div></section>
@@ -131,29 +154,19 @@
     </section>
     <section class="panel">
       <h2>所選日期結果</h2>
-      <div class="row"><button id="copy" class="primary" type="button">複製派車結果</button><button id="copyPending" type="button">複製未確認名單</button><button id="export" type="button">匯出文字</button></div>
-      <textarea id="copyFallback" aria-label="可複製的結果" readonly hidden></textarea>
+      <div class="row"><button id="openReportCopy" class="primary" type="button" data-command="copy">複製選單</button><button id="export" type="button">匯出文字</button></div>
+      <details id="selectedReportPanel"><summary>文字預覽</summary><pre id="selectedReportPreview"></pre></details>
       <div class="row"><button id="exportFull" type="button" aria-describedby="exportFullHint">匯出單日完整資料</button><p id="exportFullHint" class="notice">供重新匯入，含特殊規則及原始欄位。</p></div>
     </section>
   </div>
 
   <div id="settings" data-page hidden>
-    <section class="panel"><div class="row between"><h2>程式更新</h2><strong>V10.2</strong></div><p id="versionStatus" class="notice" aria-live="polite">V10.2</p><button id="checkVersion" type="button">檢查程式更新</button>
-      <p id="updateUnread" class="badge" hidden>有未讀更新</p>
-      <details class="changelog"><summary>版本更新紀錄</summary><p><strong>V10.2</strong> 固定名單管理及智慧匯入修正版</p><ul class="update-notes"><li>辨識新舊排組及部分報表。</li><li>新增狀態批次處理、待核對清單與異常定位。</li><li>新增固定名單獨立管理及異動比對。</li><li>固定名單可複製、匯出還原、套用指定日期及撤銷修改。</li></ul><p><strong>V10.1</strong> 分類及常用任務管理版</p><ul class="update-notes"><li>事故及任務獨立分類，避免車輛重複顯示。</li><li>自訂任務自動儲存為常用選項。</li><li>新增常用任務管理功能。</li><li>軍7車種更新為油罐車。</li><li>軍K車種更新為消防車。</li><li>其他排組更名為無。</li><li>強化報表完整性及重新匯入驗證。</li></ul><p><strong>V10.0</strong> 報表全面美化版</p><ul class="update-notes"><li>精簡報表標題及主要統計。</li><li>移除勾選符號、分類括號及裝飾性分隔線。</li><li>優化事故及任務分類。</li><li>更新車種對照。</li><li>新增自訂車種管理。</li><li>一般派車顯示完整車種統計。</li><li>新增報表格式自訂及即時預覽。</li><li>修正文字重新匯入相容性。</li><li>強化報表完整性驗證。</li></ul><p><strong>V9.9</strong> 精簡明細版的狀態及任務分類改按排組列車，並顯示各車種小計。</p><p><strong>V9.8</strong> 預設精簡報表，並可切換完整明細版或純數量統計版。</p><p><strong>V9.7</strong> 報表的派遣狀態與任務可顯示車輛明細，並可切換為僅顯示數量。</p><p><strong>V9.6</strong> 新增全部或分排組重新核對與撤銷，將一般文字和單日完整資料分開匯出。</p><p><strong>V9.5</strong> 精簡紀錄預覽、文字匯出與複製分享的派車摘要。</p><p><strong>V9.4</strong> 正式支援「其他」與自訂排組。完整文字名單可無損重新匯入。</p><p><strong>V9.3</strong> 日期切換與跨日改為預覽，實際異動才建立紀錄。新增單日及批次刪除。</p><p><strong>V9.2</strong> 手機介面、分頁、統計圖表與顯示設定。</p><p><strong>V9.1</strong> 修正更新按鈕、驗證自動更新。</p></details>
-    </section>
-    <section class="panel">
-      <h2>顯示</h2>
-      <div class="field-grid">
-        <label>顯示模式<select id="theme"><option value="system">跟隨系統</option><option value="light">淺色</option><option value="dark">深色</option></select></label>
-        <label>字體大小<select id="fontSize"><option value="normal">一般</option><option value="large">大字體</option></select></label>
-      </div>
-    </section>
     <details class="panel" id="fixedSettings">
       <summary>固定名單管理</summary>
       <p class="notice">修改先儲存到固定名單。可同步今日異動，或將名單套用至指定日期。撤銷會還原固定名單。</p>
       <div class="row">
         <button id="addFixed" class="primary" type="button">新增固定車輛</button>
+        <button id="batchFixed" type="button">批次操作</button>
         <button id="openFixedImport" type="button">貼上固定名單</button>
         <button id="copyFixed" type="button">複製固定名單</button>
         <button id="exportFixed" type="button">匯出固定名單</button>
@@ -163,34 +176,46 @@
         <button id="undoFixed" type="button" disabled>撤銷上一次固定名單修改</button>
       </div>
       <textarea id="fixedCopyFallback" aria-label="手動複製固定名單" readonly hidden></textarea>
+      <p id="fixedBatchInfo" class="notice" hidden></p>
       <div id="fixedImportSlot"></div>
       <p id="fixedCount" class="notice"></p>
       <div id="fixedList" class="stack"></div>
     </details>
-    <details class="panel" id="vehicleSettings">
-      <summary>車種管理</summary>
-      <p class="notice">對照變更自今日生效。較早日期使用當時的對照；已指定的車種仍可使用。</p>
-      <form id="catalogForm" class="stack">
-        <div class="field-grid"><label>車號前綴<input id="catalogCode" required placeholder="例如 軍K" maxlength="12" autocomplete="off"></label><label>車種名稱<input id="catalogName" required maxlength="32"></label></div>
-        <div class="row"><button id="saveCatalog" class="primary" type="submit">新增車種</button><button id="cancelCatalog" type="button" hidden>取消修改</button></div>
-      </form>
-      <p id="catalogMessage" class="notice" role="status" hidden></p>
-      <div class="stack" id="catalogEntries"></div>
-      <button id="resetCatalog" type="button">恢復預設車種對照</button>
-    </details>
-    <details class="panel" id="taskSettings">
-      <summary>常用任務管理</summary>
-      <p class="notice">新名稱供之後選用，已儲存的任務維持原名。停用的選項可重新啟用。</p>
-      <form id="taskForm" class="stack">
-        <label>任務名稱<input id="taskName" required maxlength="60"></label>
-        <div class="row"><button id="saveTask" class="primary" type="submit">新增任務</button><button id="cancelTask" type="button" hidden>取消修改</button></div>
-      </form>
-      <p id="taskMessage" class="notice" role="status" hidden></p>
-      <div class="stack" id="taskEntries"></div>
-      <button id="resetTasks" type="button">恢復預設任務選項</button>
+    <details class="panel" id="baseSettings">
+      <summary>基礎資料管理</summary>
+      <div class="stack">
+        <details id="unitSettings">
+          <summary>排組管理</summary>
+          <form id="unitForm" class="row"><label>自訂排組名稱<input id="unitName" required maxlength="36"></label><button type="submit">新增排組</button></form>
+          <p id="unitMessage" class="notice" role="status"></p>
+          <div id="unitEntries" class="stack"></div>
+        </details>
+        <details id="vehicleSettings">
+          <summary>車種管理</summary>
+          <p class="notice">對照變更自今日生效。較早日期使用當時的對照；已指定的車種仍可使用。</p>
+          <form id="catalogForm" class="stack">
+            <div class="field-grid"><label>車號前綴<input id="catalogCode" required placeholder="例如 軍K" maxlength="12" autocomplete="off"></label><label>車種名稱<input id="catalogName" required maxlength="32"></label></div>
+            <div class="row"><button id="saveCatalog" class="primary" type="submit">新增車種</button><button id="cancelCatalog" type="button" hidden>取消修改</button></div>
+          </form>
+          <p id="catalogMessage" class="notice" role="status" hidden></p>
+          <div class="stack" id="catalogEntries"></div>
+          <button id="resetCatalog" type="button">恢復預設車種對照</button>
+        </details>
+        <details id="taskSettings">
+          <summary>常用任務管理</summary>
+          <p class="notice">新名稱供之後選用，已儲存的任務維持原名。停用的選項可重新啟用。</p>
+          <form id="taskForm" class="stack">
+            <label>任務名稱<input id="taskName" required maxlength="60"></label>
+            <div class="row"><button id="saveTask" class="primary" type="submit">新增任務</button><button id="cancelTask" type="button" hidden>取消修改</button></div>
+          </form>
+          <p id="taskMessage" class="notice" role="status" hidden></p>
+          <div class="stack" id="taskEntries"></div>
+          <button id="resetTasks" type="button">恢復預設任務選項</button>
+        </details>
+      </div>
     </details>
     <details class="panel" id="reportSettings">
-      <summary>報表格式管理</summary>
+      <summary>報表與輸出設定</summary>
       <label>報表模式<select id="reportDetails"><option value="compact">精簡明細版</option><option value="full">完整明細版</option><option value="counts">純數量統計版</option></select></label>
       <div id="reportFormats" class="stack">
         <fieldset><legend>報表內容</legend><div class="field-grid">
@@ -227,23 +252,94 @@
         <h3 id="reportPreviewTitle">即時報表預覽</h3><p id="settingsReportMode" class="notice" hidden></p><pre id="formatPreview"></pre>
       </section>
     </details>
-    <section class="panel"><h2>本機資料</h2><p id="storage" class="notice muted"></p><div class="row"><button id="backup" type="button">下載完整備份</button><button id="restore" type="button">匯入備份</button><input id="backupFile" type="file" accept=".json,application/json" hidden><button id="reset" class="danger" type="button">重置所選日期</button></div></section>
+    <details class="panel" id="displaySettings">
+      <summary>介面與顯示</summary>
+      <div class="field-grid">
+        <label>顯示模式<select id="theme"><option value="system">跟隨系統</option><option value="light">淺色</option><option value="dark">深色</option></select></label>
+        <label>字體大小<select id="fontSize"><option value="normal">一般</option><option value="large">大字體</option></select></label>
+        <label>派車密度<select id="dispatchDensity"><option value="standard">標準模式</option><option value="compact">精簡模式</option></select></label>
+      </div>
+      <div class="choices">
+        <label class="choice"><input type="checkbox" id="autoHideSetting">確認後自動隱藏</label>
+        <label class="choice"><input type="checkbox" id="quickBarSetting">顯示底部快捷列</label>
+        <label class="choice"><input type="checkbox" id="keepFiltersSetting">跨日保留派車篩選</label>
+      </div>
+      <button type="button" id="resetOperationSettings">恢復預設操作設定</button>
+    </details>
+    <details class="panel" id="safetySettings">
+      <summary>資料安全與備份</summary>
+      <p id="storage" class="notice muted"></p>
+      <details id="auditSettings">
+        <summary>資料異常檢查與人員清理</summary>
+        <label>掃描範圍<select id="auditSource"><option value="daily">所選日期</option><option value="fixed">固定名單</option></select></label>
+        <div class="row"><button id="scanAudit" type="button">重新檢查</button><button id="cleanupAudit" type="button">批次清理人員</button><button id="undoAuditBatch" type="button" hidden>撤銷上次批次操作</button></div>
+        <label class="choice"><input id="revealAudit" type="checkbox">顯示稍後處理的提示</label>
+        <p id="auditCount" class="notice" aria-live="polite"></p>
+        <div id="auditList" class="stack"></div>
+      </details>
+      <div class="row"><button id="backup" type="button">下載完整備份</button><button id="restore" type="button">匯入備份</button><input id="backupFile" type="file" accept=".json,application/json" hidden><button id="reset" class="danger" type="button">重置所選日期</button></div>
+    </details>
+    <details class="panel" id="updateSettings"><summary><h2>程式更新</h2><strong>V10.3</strong></summary><p id="versionStatus" class="notice" aria-live="polite">V10.3</p><button id="checkVersion" type="button">檢查程式更新</button>
+      <p id="updateUnread" class="badge" hidden>有未讀更新</p>
+      <details class="changelog"><summary>版本更新紀錄</summary><p><strong>V10.3</strong> 操作介面全面整合版</p><ul class="update-notes"><li>修正人員姓名殘留括弧及舊附註問題。</li><li>新增資料異常檢查及批次清理。</li><li>整合一鍵清除與批次操作。</li><li>新增異動前後比對。</li><li>隱藏零輛車種標籤。</li><li>新增各排組統計一鍵複製。</li><li>新增全部排組展開及收合。</li><li>新增精簡派車模式。</li><li>新增確認後自動隱藏。</li><li>新增底部固定快捷操作列。</li><li>整合快速任務篩選。</li><li>統一文字複製選單。</li><li>新增快速恢復固定人員。</li><li>記憶上次操作設定。</li><li>重整設定頁及共用程式架構。</li><li>改善手機操作效率。</li></ul><p><strong>V10.2</strong> 固定名單管理及智慧匯入修正版</p><ul class="update-notes"><li>辨識新舊排組及部分報表。</li><li>新增狀態批次處理、待核對清單與異常定位。</li><li>新增固定名單獨立管理及異動比對。</li><li>固定名單可複製、匯出還原、套用指定日期及撤銷修改。</li></ul><p><strong>V10.1</strong> 分類及常用任務管理版</p><ul class="update-notes"><li>事故及任務獨立分類，避免車輛重複顯示。</li><li>自訂任務自動儲存為常用選項。</li><li>新增常用任務管理功能。</li><li>軍7車種更新為油罐車。</li><li>軍K車種更新為消防車。</li><li>其他排組更名為無。</li><li>強化報表完整性及重新匯入驗證。</li></ul><p><strong>V10.0</strong> 報表全面美化版</p><ul class="update-notes"><li>精簡報表標題及主要統計。</li><li>移除勾選符號、分類括號及裝飾性分隔線。</li><li>優化事故及任務分類。</li><li>更新車種對照。</li><li>新增自訂車種管理。</li><li>一般派車顯示完整車種統計。</li><li>新增報表格式自訂及即時預覽。</li><li>修正文字重新匯入相容性。</li><li>強化報表完整性驗證。</li></ul><p><strong>V9.9</strong> 精簡明細版的狀態及任務分類改按排組列車，並顯示各車種小計。</p><p><strong>V9.8</strong> 預設精簡報表，並可切換完整明細版或純數量統計版。</p><p><strong>V9.7</strong> 報表的派遣狀態與任務可顯示車輛明細，並可切換為僅顯示數量。</p><p><strong>V9.6</strong> 新增全部或分排組重新核對與撤銷，將一般文字和單日完整資料分開匯出。</p><p><strong>V9.5</strong> 精簡紀錄預覽、文字匯出與複製分享的派車摘要。</p><p><strong>V9.4</strong> 正式支援「其他」與自訂排組。完整文字名單可無損重新匯入。</p><p><strong>V9.3</strong> 日期切換與跨日改為預覽，實際異動才建立紀錄。新增單日及批次刪除。</p><p><strong>V9.2</strong> 手機介面、分頁、統計圖表與顯示設定。</p><p><strong>V9.1</strong> 修正更新按鈕、驗證自動更新。</p></details>
+    </details>
   </div>
 </main>
-<nav class="bottom-nav" id="navigation" aria-label="主導覽">
-  <button type="button" data-view="overview" aria-current="page"><span aria-hidden="true">◫</span>總覽</button>
-  <button type="button" data-view="dispatch"><span aria-hidden="true">☷</span>派車</button>
-  <button type="button" data-view="statistics"><span aria-hidden="true">▥</span>統計</button>
-  <button type="button" data-view="records"><span aria-hidden="true">◷</span>紀錄</button>
-  <button type="button" data-view="settings"><span aria-hidden="true">⚙︎</span>設定</button>
-</nav>
-<dialog id="reviewDialog" class="compact-dialog" aria-labelledby="reviewTitle" aria-describedby="reviewDate reviewCount">
-  <form method="dialog" class="stack">
-    <h2 id="reviewTitle">重新核對派車</h2>
-    <p id="reviewDate"></p>
-    <label for="reviewUnit">清除範圍<select id="reviewUnit"></select></label>
-    <p id="reviewCount" role="status"></p>
-    <div class="row between"><button id="cancelReview" type="submit" autofocus>取消</button><button id="confirmReview" class="primary" type="button">確認清除勾選</button></div>
+<div class="bottom-dock" id="bottomDock">
+  <nav class="shortcut-bar" id="dispatchShortcuts" aria-label="派車快捷操作" hidden>
+    <button id="startReview" type="button" data-command="batch">批次操作</button>
+    <button type="button" data-command="filter">快速篩選</button>
+    <button type="button" data-command="copy">複製</button>
+    <button id="newCar" type="button" data-command="new">新增車輛</button>
+  </nav>
+  <nav class="bottom-nav" id="navigation" aria-label="主導覽">
+    <button type="button" data-view="overview" aria-current="page"><span aria-hidden="true">◫</span>總覽</button>
+    <button type="button" data-view="dispatch"><span aria-hidden="true">☷</span>派車</button>
+    <button type="button" data-view="statistics"><span aria-hidden="true">▥</span>統計</button>
+    <button type="button" data-view="records"><span aria-hidden="true">◷</span>紀錄</button>
+    <button type="button" data-view="settings"><span aria-hidden="true">⚙︎</span>設定</button>
+  </nav>
+</div>
+<dialog id="reviewDialog" class="compact-dialog operation-dialog" aria-labelledby="reviewTitle" aria-describedby="reviewDate">
+  <form method="dialog" class="dialog-form">
+    <h2 id="reviewTitle">批次操作</h2>
+    <div class="stack dialog-body">
+      <p id="reviewDate"></p>
+      <label>操作<select id="batchOperation">
+        <option value="clear">清除指定欄位</option>
+        <option value="clean">清理人員欄位異常文字</option>
+        <option value="crew">恢復固定人員</option>
+        <option value="normal">恢復正常派車</option>
+      </select></label>
+      <label for="reviewUnit">操作範圍<select id="reviewUnit"></select></label>
+      <details id="batchSelection" hidden><summary>選取範圍</summary><div id="batchChoices" class="stack"></div></details>
+      <fieldset id="batchFields"><legend>清除欄位</legend><button id="selectAllCrewFields" type="button">只選全部人員</button><div class="choices">
+        <label class="choice"><input type="checkbox" name="clearField" value="checked" checked>確認勾選</label>
+        <label class="choice"><input type="checkbox" name="clearField" value="captain">車長</label>
+        <label class="choice"><input type="checkbox" name="clearField" value="driver">駕駛</label>
+        <label class="choice"><input type="checkbox" name="clearField" value="task">指定任務</label>
+        <label class="choice"><input type="checkbox" name="clearField" value="note">備註</label>
+      </div></fieldset>
+      <label id="batchCrewFields" hidden>恢復欄位<select id="batchCrew"><option value="both">全部人員</option><option value="captain">車長</option><option value="driver">駕駛</option></select></label>
+      <label id="batchMoveNotes" class="choice" hidden><input id="preserveCrewNotes" type="checkbox" checked>將日期限制及附註移至備註</label>
+      <p id="reviewCount" role="status"></p>
+      <div id="batchDiff"></div>
+      <p id="batchError" class="warning" role="alert"></p>
+    </div>
+    <div class="row between dialog-actions"><button id="cancelReview" type="submit" autofocus>取消</button><button id="confirmReview" class="primary" type="button">確認異動</button></div>
+  </form>
+</dialog>
+<dialog id="copyDialog" class="compact-dialog operation-dialog" aria-labelledby="copyTitle">
+  <form method="dialog" class="dialog-form">
+    <h2 id="copyTitle">複製與輸出</h2>
+    <div class="stack dialog-body">
+      <p id="copyDate" class="notice"></p>
+      <div id="copyOptions" class="copy-options"></div>
+      <label id="copyFallbackLabel" for="copyFallback" hidden>無法直接使用剪貼簿，請長按複製</label>
+      <textarea id="copyFallback" aria-label="可複製的結果" readonly hidden></textarea>
+      <p id="copyMessage" class="warning" role="status"></p>
+    </div>
+    <div class="row dialog-actions"><button type="submit">關閉</button></div>
   </form>
 </dialog>
 <dialog id="deleteDatesDialog" class="compact-dialog" aria-labelledby="deleteDatesTitle" aria-describedby="deleteDatesStep">
@@ -265,10 +361,37 @@
     <div class="row between"><button type="submit">取消</button><button id="confirmApplyFixed" class="primary" type="button">確認套用</button></div>
   </form>
 </dialog>
-<dialog id="editor" aria-labelledby="editTitle"><form id="editForm"><div class="row between"><h2 id="editTitle">修改派車</h2><button type="button" id="closeEditor">取消</button></div><label for="eUnit">排組</label><input id="eUnit" required list="unitOptions"><datalist id="unitOptions"></datalist><label for="eId">車號</label><input id="eId" required placeholder="軍1-00000"><label for="eType">車種</label><select id="eType"></select><label for="eStatus">派遣狀態</label><select id="eStatus"></select><label for="eCaptain">車長</label><input id="eCaptain"><label for="eDriver">駕駛</label><input id="eDriver"><label for="eTaskChoice">任務（可快速選擇）</label><select id="eTaskChoice"></select><input id="eTaskCustom" aria-label="自訂任務名稱" placeholder="輸入自訂任務" hidden><label for="eTask">備註（獨立欄位）</label><textarea id="eTask" placeholder="輸入其他備註或異動原因"></textarea><label><input id="eFixed" type="checkbox"> <span id="eFixedLabel">同步更新固定名單（隔日仍保留）</span></label><p id="eEditHint" class="muted">異動後需重新確認。</p><div class="row"><button type="button" id="restoreCar">恢復固定編組</button><button type="button" id="deleteCar" class="danger">刪除車輛</button></div><footer><p id="editorStorage" class="storage-banner" role="alert" hidden></p><p id="editorMessage" role="status"></p><button class="primary" type="submit">儲存異動</button></footer></form></dialog><div id="toast" role="status" hidden></div>
+<dialog id="editor" aria-labelledby="editTitle">
+  <form id="editForm" class="dialog-form">
+    <div class="row between"><h2 id="editTitle">修改派車</h2><button type="button" id="closeEditor">取消</button></div>
+    <div class="dialog-body stack">
+      <label>排組<input id="eUnit" required list="unitOptions"></label><datalist id="unitOptions"></datalist>
+      <label>車號<input id="eId" required placeholder="軍1-00000"></label>
+      <label>車種<select id="eType"></select></label>
+      <label>派遣狀態<select id="eStatus"></select></label>
+      <label for="eCaptain">車長</label><div class="input-action"><input id="eCaptain"><button type="button" data-clear-editor="eCaptain">清除車長</button></div>
+      <label for="eDriver">駕駛</label><div class="input-action"><input id="eDriver"><button type="button" data-clear-editor="eDriver">清除駕駛</button></div>
+      <div class="row">
+        <button type="button" id="clearCrew">清除全部人員</button>
+        <button type="button" id="restoreCrew">恢復固定人員</button>
+      </div>
+      <label id="editorCrewFields">恢復人員範圍<select id="editorCrew"><option value="both">全部人員</option><option value="captain">車長</option><option value="driver">駕駛</option></select></label>
+      <label for="eTaskChoice">任務</label><div class="input-action"><select id="eTaskChoice"></select><button type="button" data-clear-editor="eTaskChoice">清除任務</button></div>
+      <input id="eTaskCustom" aria-label="自訂任務名稱" placeholder="輸入自訂任務" hidden>
+      <label for="eTask">備註（獨立欄位）</label><div class="input-action"><textarea id="eTask" placeholder="輸入其他備註或異動原因"></textarea><button type="button" data-clear-editor="eTask">清除備註</button></div>
+      <label class="choice"><input id="eFixed" type="checkbox"> <span id="eFixedLabel">同步更新固定名單（隔日仍保留）</span></label>
+      <p id="eEditHint" class="muted">異動後需重新確認。</p>
+      <div class="row"><button type="button" id="restoreCar">恢復固定編組</button><button type="button" id="deleteCar" class="danger">刪除車輛</button></div>
+      <div id="editorDiff"></div>
+    </div>
+    <footer class="stack"><p id="editorStorage" class="storage-banner" role="alert" hidden></p><p id="editorMessage" role="status"></p><button class="primary" type="submit">儲存異動</button></footer>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
 <script src="./vehicle-types.js" defer></script>
 <script src="./task-catalogue.js" defer></script>
 <script src="./report.js" defer></script>
 <script src="./roster-changes.js" defer></script>
+<script src="./crew-audit.js" defer></script>
 <script src="./app.js" defer></script>
 </body></html>

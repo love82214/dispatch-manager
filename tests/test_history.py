@@ -5,6 +5,7 @@ from datetime import timedelta
 from playwright.sync_api import expect
 
 from tests.browser_support import (
+    open_details,
     DENY_WRITES, FIXTURE, FIXTURE_TEXT, KEY, NOW, ROSTER, TODAY, TOMORROW, YESTERDAY,
     BrowserCase, get_download, hold_write_lock, navigate, persisted, restore, stored_text,
     wait_for, wait_for_writes, warn,
@@ -119,7 +120,9 @@ class DateHistory(BrowserCase):
     def test_single_delete_requires_both_confirmations_and_stays_deleted(self):
         with self.app(seed=FIXTURE_TEXT, width=320) as (page, _):
             navigate(page, 'settings')
+            open_details(page, 'displaySettings')
             page.locator('#theme').select_option('dark')
+            open_details(page, 'displaySettings')
             page.locator('#fontSize').select_option('large')
             navigate(page, 'records')
             page.locator(f'[data-date="{YESTERDAY}"]').click()
@@ -198,6 +201,7 @@ class DateHistory(BrowserCase):
             after_delete = stored_text(page)
             page.reload()
             navigate(page, 'settings')
+            open_details(page, 'safetySettings')
             _, backup = get_download(page, '#backup')
             restore(page, backup, accept=True)
             expect(page.locator('#toast')).to_have_text('已還原備份')

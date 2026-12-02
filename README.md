@@ -4,11 +4,13 @@
 
 ## 匯入文字名單
 
-在「派車」貼上名單並先辨識預覽。可使用正式排組「其他」，自訂名稱可寫成「排組：名稱」。預覽會列出各組車數與待確認項目。
+在「派車」貼上名單並先辨識預覽。舊版排組「其他」會顯示為「無」，自訂名稱可寫成「排組：名稱」。預覽會列出各組車數、待確認項目及欄位差異。
 
 「複製派車結果」和「匯出文字」可貼回程式核對。完整報表會核對列管、分類及排組數量。也可貼上含部分分類或排組的文字，以合併方式套用。若節錄保留了完整報表的標題與總計，可選「辨識為片段合併」。
 
 未標示的派遣狀態預設沿用同車號原值，也可按排組或分類批次指定。可選擇保留既有勾選或重新核對，並決定是否清空此次輸入未填寫的人員及任務。辨識預覽會列出待確認車輛及差異。
+
+文字中的人員日期附註會在預覽顯示清理結果及附註去向。難以判讀的欄位需核對來源。要清理既有資料，從「總覽 → 資料異常」查看所選日期或固定名單，再預覽單筆或批次差異。
 
 要保留所有原始欄位，請在「紀錄」使用「匯出單日完整資料」，再貼上檔案全文。派車頁的匯入會套用至所選日期。所有日期的備份與還原由「設定」管理。
 
@@ -20,13 +22,17 @@
 
 ## 報表格式與車種
 
-「設定 → 報表格式管理」提供精簡明細版、完整明細版及純數量統計版，可即時預覽或儲存常用格式。精簡明細版的每輛車依任務、特殊派遣狀態、一般派車的順序歸類一次。上方的小計預設顯示輕戰、中戰、悍馬，下方一般派車列出全部車種。各種文字輸出會檢查其範圍、車號、分類數量及車種小計。未確認名單以正常派車且未確認的車輛為範圍。
+「設定 → 報表與輸出設定」提供精簡明細版、完整明細版及純數量統計版，可即時預覽或儲存常用格式。精簡明細版的每輛車依任務、特殊派遣狀態、一般派車的順序歸類一次。上方的小計預設顯示輕戰、中戰、悍馬，下方一般派車列出全部車種。各種文字輸出會檢查其範圍、車號、分類數量及車種小計。未確認名單以正常派車且未確認的車輛為範圍。
 
-「設定 → 車種管理」可調整車號前綴的顯示名稱及排序。對照變更自當日生效，較早的作業日期使用當時的對照。新增或修改車輛時會自動辨識車種，也可手動指定。報表格式、車種對照與版本通知閱讀狀態保存在本機。
+「設定 → 基礎資料管理」集中管理排組、車種對照及常用任務。車種對照變更自當日生效，較早的作業日期使用當時的對照。新增或修改車輛時會自動辨識車種，也可手動指定。報表格式、車種對照與版本通知閱讀狀態保存在本機。
 
-「設定 → 常用任務管理」可新增、改名、排序、停用或重新啟用選項。編輯車輛時成功儲存的新任務也會加入選單。新名稱供之後選用，已儲存的任務維持原名。完整備份包括常用任務設定，舊版備份可與本機已儲存的選項合併。
+常用任務可新增、改名、排序、停用或重新啟用。編輯車輛時成功儲存的新任務也會加入選單。新名稱供之後選用，已儲存的任務維持原名。完整備份包括常用任務設定，舊版備份可與本機已儲存的選項合併。
 
-在「派車」使用「重新核對派車」，確認日期、清除範圍及勾選數量後，可一次取消勾選。畫面會提供撤銷，直到本機派車資料再次變更或頁面重新載入。
+## 派車快捷操作
+
+- 「批次操作」預設只清除確認勾選，可改選人員、任務或備註，也可恢復正常派車或套用固定人員。可按日期、排組、車號或目前顯示結果選取範圍，核對差異後一次寫入。撤銷依原日期和原欄位還原，後續儲存或重新載入會結束這次撤銷。
+- 「快速篩選」、排組收合、精簡模式和確認後隱藏可搭配使用。預設跨日重設搜尋與篩選，其餘操作偏好保存在本機。「介面與顯示」可調整保存方式及快捷列。
+- 「複製」選單可取得完整派車確認表、各排組統計、未確認名單、不派名單、任務分類摘要及目前顯示結果。「統計」的一鍵複製使用當頁範圍，輸出排組與車種數量。
 
 ## 測試
 
@@ -40,8 +46,8 @@ python -m pip install -r tests/requirements.txt
 python -m playwright install chromium webkit
 python -m tests.static_checks --base origin/main
 python -m unittest tests.test_release -v
-UPGRADE_BASE_REF=origin/main BROWSER=chromium python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster tests.test_review -v
-UPGRADE_BASE_REF=origin/main BROWSER=webkit python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster tests.test_review -v
+UPGRADE_BASE_REF=origin/main BROWSER=chromium python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster tests.test_review tests.test_fixed_roster tests.test_operations -v
+UPGRADE_BASE_REF=origin/main BROWSER=webkit python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster tests.test_review tests.test_fixed_roster tests.test_operations -v
 ```
 
 Linux 缺少瀏覽器系統套件時，依 Playwright 指示安裝依賴。若環境已有相容的 Chromium，可為 Chromium 命令設定 `CHROMIUM_EXECUTABLE`。WebKit 檢查需使用 Playwright 提供的瀏覽器。測試啟動暫時的本機網站，使用虛構資料、隔離瀏覽器與前版標籤，涵蓋手機尺寸、資料安全、跨日、舊版升級、離線及不支援 Web Locks 的行為。WebKit 測試不等同實體 iPhone 驗收。

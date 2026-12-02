@@ -3,6 +3,7 @@
 const DispatchReport = (() => {
   const CREW = '左車長、右駕駛';
   const PENDING = '統計範圍：正常派車且未確認的車輛';
+  const SCOPE_LINE = /^統計範圍：(.+)。$/u;
   const PREVIEW = '尚未建立紀錄（固定編組預覽）';
   const GENERAL = '一般派車';
   const FULL = '完整名單';
@@ -44,7 +45,8 @@ const DispatchReport = (() => {
   }
 
   function ordered(values, priority) {
-    return [...new Set([...priority.filter(value => values.includes(value)), ...values])];
+    const available = new Set(values);
+    return [...new Set([...priority.filter(value => available.has(value)), ...available])];
   }
 
   function quote(value, punctuation) {
@@ -88,14 +90,17 @@ const DispatchReport = (() => {
     return counts;
   }
 
-  function terms(counts, total, options, catalogOrder) {
+  function orderedTypes(counts, options, catalogOrder) {
     const items = [...counts.values()];
     const codes = ordered([...catalogOrder, ...items.map(type => type.code)], options.typeOrder);
-    const rank = code => codes.includes(code) ? codes.indexOf(code) : codes.length;
-    items.sort((a, b) => rank(a.code) - rank(b.code));
+    const rank = new Map(codes.map((code, index) => [code, index]));
+    return items.sort((a, b) => (rank.get(a.code) ?? codes.length) - (rank.get(b.code) ?? codes.length));
+  }
+
+  function terms(counts, total, options, catalogOrder) {
     return [
       ...(options.groupTotal ? [`共${total}輛`] : []),
-      ...items.map(({name, count}) => {
+      ...orderedTypes(counts, options, catalogOrder).map(({name, count}) => {
         const escaped = quote(name, /[、，,｜|]/g);
         const unnamed = /^軍[A-Z0-9]+$/u.test(name);
         // A full-width count distinguishes a numeric suffix in a custom name.
@@ -104,6 +109,60 @@ const DispatchReport = (() => {
         return escaped + (unnamed ? ' ' : '') + number;
       })
     ];
+  }
+
+  function countTypes(rows, getType, catalogOrder) {
+    return new Map(orderedTypes(typeTotals(rows, 'all', getType), defaults, catalogOrder).map(type => [type.name, type]));
+  }
+
+  function statistics(rows, {units, unitOf, getType, catalogOrder}) {
+    const byUnit = RosterChanges.group(rows, unitOf);
+    const byType = cars => typeTotals(cars, 'all', getType);
+    const types = countTypes(rows, getType, catalogOrder);
+    const groups = units.map(unit => {
+      const cars = byUnit.get(unit) ?? [];
+      return {unit, total: cars.length, types: byType(cars)};
+    }).filter(group => group.total);
+    const sum = values => [...values].reduce((total, value) => total + value.count, 0);
+    if (new Set(rows.map(car => car.id)).size !== rows.length ||
+        groups.reduce((total, group) => total + group.total, 0) !== rows.length || sum(types.values()) !== rows.length ||
+        groups.some(group => sum(group.types.values()) !== group.total) ||
+        [...types].some(([name, {count}]) => groups.reduce((total, group) => total + (group.types.get(name)?.count ?? 0), 0) !== count)) {
+      throw new Error('排組及車種統計與來源車輛不符，請人工核對。');
+    }
+    return {total: rows.length, types, groups, catalogOrder};
+  }
+
+  function writeStatistics(date, model, label) {
+    const {total, types, groups, catalogOrder} = model;
+    const numbers = (counts, count) => terms(counts, count, defaults, catalogOrder).join('、');
+    const lines = [`${date} 車輛統計表`, ...(label ? [`統計範圍：${quote(label)}`, `範圍車輛${total}輛`] : [`列管${total}輛`])];
+    if (groups.length) lines.push('', ...groups.map(group => `${unitLabel(group.unit || '未填排組')} - ${numbers(group.types, group.total)}`));
+    if (types.size) {
+      const primary = new Map([...types].filter(([, type]) => defaults.typeOrder.includes(type.code)));
+      const other = new Map([...types].filter(([name]) => !primary.has(name)));
+      lines.push('', '車種合計：', ...[primary, other].filter(items => items.size).map(items => numbers(items, total)));
+    }
+    lines.push('', `總計${total}輛`);
+    return lines.join('\n');
+  }
+
+  function writeTaskSummary(date, sections, options) {
+    const total = sections.reduce((sum, {model}) => sum + model.total, 0);
+    const blocks = [`${date} 任務分類摘要\n指定任務${total}輛`];
+    for (const {task, model} of sections) {
+      const {groups, catalogOrder} = model;
+      const groupsInOrder = ordered(groups.map(group => group.unit), options.unitOrder);
+      const byUnit = new Map(groups.map(group => [group.unit, group]));
+      const body = groupsInOrder.map(unit => {
+        const group = byUnit.get(unit);
+        const types = new Map([...group.types].filter(([, {code}]) => options.topTypes === 'all' || options.topTypes.includes(code)));
+        const items = terms(types, group.total, options, catalogOrder);
+        return unitLabel(unit || '未填排組') + (items.length ? options.connector + items.join('、') : '');
+      });
+      blocks.push([title(task, model.total, options), ...body].join('\n'));
+    }
+    return blocks.join(options.spacing === 'blank' ? '\n\n' : '\n');
   }
 
   function vehicleText(car, options, inline) {
@@ -196,17 +255,19 @@ const DispatchReport = (() => {
       detail = detail.slice('（未確認）'.length).trimStart();
     }
     const markers = [];
+    const inside = CrewAudit.bracketPositions(detail);
     for (const marker of detail.matchAll(/(?:^| )(派遣狀態|任務|備註)[:：]/gu)) {
+      if (inside(marker.index)) continue;
       markers.push(marker);
       if (marker[1] === '備註') break;
     }
     const people = detail.slice(0, markers[0]?.index ?? detail.length).trimEnd();
     if (people) {
-      const names = people.match(/^((?:\\.|[^\\、，,／/])*)[、，,／/]((?:\\.|[^\\、，,／/])*)$/u);
-      if (!names) issues.push(`${car.id} 的人員欄位缺少可辨識的車長、駕駛分隔，請核對。`);
+      const {parts, separated} = CrewAudit.splitNames(people);
+      if (!separated || parts.length !== 2) issues.push(`${car.id} 的人員欄位缺少可辨識的車長、駕駛分隔，請核對。`);
       else {
-        if (names[1]) car.captain = unquote(names[1]);
-        if (names[2]) car.driver = unquote(names[2]);
+        if (parts[0]) car.captain = unquote(parts[0]);
+        if (parts[1]) car.driver = unquote(parts[1]);
       }
     }
     for (const [index, marker] of markers.entries()) {
@@ -230,6 +291,7 @@ const DispatchReport = (() => {
     const lowerAt = divider - 1;
     const lower = heading(lines[lowerAt] ?? '');
     const pending = lines.includes(PENDING);
+    const scopeLabel = lines[totalsLine + 1]?.match(SCOPE_LINE)?.[1];
     const declared = lines[totalsLine]?.trim().match(COUNTS)?.slice(1).map(value => value === undefined ? undefined : Number(value));
     const lowerPresent = lower && [GENERAL, FULL].includes(lower.name);
     // The lower heading distinguishes this layout even when the optional fourth total is shown.
@@ -244,7 +306,7 @@ const DispatchReport = (() => {
     for (let index = totalsLine + 1; index < lines.length; index++) {
       const line = lines[index];
       if (!line.trim() || isRule(line.trim()) ||
-          (index <= totalsLine + 2 && [PENDING, PREVIEW].includes(line))) continue;
+          (index <= totalsLine + 2 && ([PENDING, PREVIEW].includes(line) || SCOPE_LINE.test(line)))) continue;
       if (index === lowerAt) {
         section = general;
         group = null;
@@ -309,7 +371,7 @@ const DispatchReport = (() => {
         sections.some(section => section.count && !section.groups.length)) {
       issues.push('部分非零分類缺少車輛明細，請核對報表是否完整。');
     }
-    return {issues, ignored: [...new Set(ignored)], sections, general, declared, pending};
+    return {issues, ignored: [...new Set(ignored)], sections, general, declared, pending, scopeLabel};
   }
 
   function sameVehicles(actual, expected, label) {
@@ -331,7 +393,8 @@ const DispatchReport = (() => {
         actualBlocks.reduce((total, block) => total + block.count, 0) !== model.scope.length)) {
       throw new Error('精簡報表含重複車輛，或分類加總與列管數量不符。');
     }
-    if (parsed.pending !== model.pending || parsed.declared.some((value, index) => value !== model.totals[index]) ||
+    if (parsed.pending !== model.pending || parsed.scopeLabel !== model.scopeLabel ||
+        parsed.declared.some((value, index) => value !== model.totals[index]) ||
         model.totals.length !== parsed.declared.filter(value => value !== undefined).length ||
         parsed.sections.length !== model.sections.length) {
       throw new Error('報表範圍、主要統計或分類數量與來源不符。');
@@ -360,7 +423,7 @@ const DispatchReport = (() => {
       (statuses.includes(name.slice(TASK_PREFIX.length)) || name.startsWith(TASK_PREFIX.repeat(2)));
   }
 
-  function write(date, rows, {pending, preview, mode, options, normalizeId, statuses, tasks, getType, catalogOrder, units}) {
+  function write(date, rows, {pending, preview, scopeLabel, mode, options, normalizeId, statuses, tasks, getType, catalogOrder, units}) {
     const scope = pending ? rows.filter(car => car.status === NORMAL && !car.checked) : rows;
     const normal = scope.filter(car => car.status === NORMAL);
     const done = normal.filter(car => car.checked).length;
@@ -405,7 +468,7 @@ const DispatchReport = (() => {
     const preamble = [
       `${date} 派車確認表`,
       totals.map((count, index) => ['列管', '應派', '已派', '未確認'][index] + count + '輛').join(' / '),
-      ...(pending ? [PENDING] : []), ...(preview ? [PREVIEW] : [])
+      ...(pending ? [PENDING] : scopeLabel ? [`統計範圍：${quote(scopeLabel)}。`] : []), ...(preview ? [PREVIEW] : [])
     ].join('\n');
     const blocks = [preamble,
       ...sections.map(block => titleLine(block) + (block.groups.length ? '\n' + block.groups.map(groupText).join(gap) : '')),
@@ -413,7 +476,7 @@ const DispatchReport = (() => {
     ];
     const text = blocks.join(classGap);
     // The pending scope is readable context placed immediately after the primary totals.
-    validate(text, {scope, totals, pending, sections, general, compact}, {normalizeId, statuses});
+    validate(text, {scope, totals, pending, scopeLabel: scopeLabel ? quote(scopeLabel) : undefined, sections, general, compact}, {normalizeId, statuses});
     return text;
   }
 
@@ -476,7 +539,7 @@ const DispatchReport = (() => {
         if (section?.name !== GENERAL && section?.name !== FULL) section = undefined;
         continue;
       }
-      if (!line || DAY.test(line) || isRule(line) || line === PENDING || line === PREVIEW ||
+      if (!line || DAY.test(line) || isRule(line) || line === PENDING || line === PREVIEW || SCOPE_LINE.test(line) ||
           /^(?:報表模式\s*[:：]|列管\s*\d+)/u.test(line)) continue;
       if (/^(?:註|備註|注)\s*[:：]/u.test(line)) {
         rules.push(line);
@@ -574,7 +637,7 @@ const DispatchReport = (() => {
   function read(text, {normalizeId, statuses, tasks, getType, choices = {}}) {
     const parsed = readText(text, {normalizeId, statuses});
     if (!parsed) return null;
-    const {issues, ignored, sections, general, declared, pending} = parsed;
+    const {issues, ignored, sections, general, declared, pending, scopeLabel} = parsed;
     const result = {rows: [], issues, ignored};
     if (!general || issues.length) return {...result, blocked: true};
     const errors = [];
@@ -678,8 +741,9 @@ const DispatchReport = (() => {
     }));
     if (unverifiedTypes) issues.push('部分車種小計與本機自動辨識不同，請核對自訂車種或手動指定車種。');
     return {...result, rows, categories, needsChecks, needsStatuses, declared, pending, ambiguous,
+      fragment: Boolean(scopeLabel || pending),
       issues: [...new Set([...errors, ...issues])], blocked: errors.length > 0};
   }
 
-  return {format, ordered, write, read, readFragment, groupHeading, importGaps, totalsIssue};
+  return {format, ordered, countTypes, statistics, writeStatistics, writeTaskSummary, write, read, readFragment, groupHeading, importGaps, totalsIssue};
 })();

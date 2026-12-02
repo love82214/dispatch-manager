@@ -5,6 +5,7 @@ from copy import deepcopy
 from playwright.sync_api import expect
 
 from tests.browser_support import (
+    open_details,
     DENY_WRITES, FICTIONAL_ROW, FIXTURE, FIXTURE_TEXT, KEY, NOW, TODAY, TOMORROW, YESTERDAY, BrowserCase,
     hold_write_lock, navigate, persisted, stored_text, wait_for_writes, warn,
 )
@@ -22,7 +23,7 @@ REVIEW_ROWS = [
 def start_review(page, date, count):
     page.locator('#startReview').click()
     expect(page.locator('#reviewDialog')).to_be_visible()
-    expect(page.locator('#reviewDate')).to_have_text(f'作業日期 {date}')
+    expect(page.locator('#reviewDate')).to_contain_text(f'作業日期 {date}')
     expect(page.locator('#reviewUnit').locator('option:checked')).to_have_text('全部排組')
     expect(page.locator('#reviewCount')).to_have_text(f'將取消 {count} 輛勾選。')
 
@@ -41,18 +42,24 @@ class ReviewChecks(BrowserCase):
         raw = json.dumps(original)
         with self.app(seed=raw, width=320) as (page, _):
             navigate(page, 'settings')
+            open_details(page, 'displaySettings')
             page.locator('#fontSize').select_option('large')
+            open_details(page, 'displaySettings')
             page.locator('#theme').select_option('dark')
             ui_key = 'dispatch-mobile-v92-ui'
-            preferences = page.evaluate('key => localStorage.getItem(key)', ui_key)
             navigate(page, 'dispatch')
+            open_details(page, 'filterPanel')
             page.locator('#unit').select_option('無')
+            open_details(page, 'filterPanel')
             page.locator('[data-filter="pending"]').click()
             page.locator('#search').fill('虛構無匹配字串')
             expect(page.locator('#list [data-check]')).to_have_count(0)
+            preferences = page.evaluate('key => localStorage.getItem(key)', ui_key)
 
             start_review(page, TODAY, 4)
-            expect(page.locator('#reviewUnit option')).to_have_text(['全部排組', '衛', '無', '空車', '虛構未勾選組'])
+            expect(page.locator('#reviewUnit option')).to_have_text([
+                '全部排組', '衛', '無', '空車', '虛構未勾選組', '多個指定排組', '指定車輛', '目前篩選結果'
+            ])
             page.set_viewport_size({'width': 320, 'height': 390})
             expect(page.locator('#cancelReview')).to_be_in_viewport()
             expect(page.locator('#confirmReview')).to_be_in_viewport()
@@ -67,7 +74,7 @@ class ReviewChecks(BrowserCase):
             clear_checks(page, '全部排組', 4)
             expected = dict(original, rows=[dict(row, checked=False) for row in original['rows']])
             self.assertEqual(persisted(page), expected)
-            expect(page.locator('#startReview')).to_be_disabled()
+            expect(page.locator('#startReview')).to_be_enabled()
             self.assertEqual(page.evaluate('key => localStorage.getItem(key)', ui_key), preferences)
             page.locator('#undoReview').click()
             expect(page.locator('#reviewUndo')).to_be_hidden()
@@ -103,7 +110,9 @@ class ReviewChecks(BrowserCase):
                         status.to_be_hidden()
                     else:
                         status.to_be_visible()
-                    expect(page.locator('#startReview')).to_be_disabled()
+                    page.locator('#startReview').click()
+                    expect(page.locator('#confirmReview')).to_be_disabled()
+                    page.locator('#cancelReview').click()
                     expect(page.locator('#reviewDialog')).to_be_hidden()
                     self.assertEqual(stored_text(page), FIXTURE_TEXT)
 

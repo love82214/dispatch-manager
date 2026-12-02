@@ -35,7 +35,7 @@ main {
   max-width: 64rem;
   margin-inline: auto;
   padding: max(1rem, env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
-    calc(5.75rem + env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+    calc(var(--dock-height, 4.75rem + env(safe-area-inset-bottom)) + 1rem) max(var(--gutter), env(safe-area-inset-left));
 }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 1.65rem; line-height: 1.2; letter-spacing: -.04em; }
@@ -120,7 +120,8 @@ progress::-moz-progress-bar { border-radius: 1rem; background: var(--accent); }
 .filters button { padding-inline: .55rem; font-size: .9rem; }
 button[aria-pressed="true"], button[aria-current] { background: var(--soft); border-color: var(--accent); }
 .unit-card { margin: 0; }
-.unit-card summary small { margin-inline-start: .5rem; }
+.unit-card summary small { display: block; font-weight: 500; }
+.unit-card summary .chips { margin-block: .4rem 0; }
 .chips { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .5rem; }
 .car { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: .4rem; border-top: 1px solid var(--line); padding: .35rem; }
 .car.done { background: var(--soft); border-radius: .55rem; }
@@ -129,6 +130,18 @@ button[aria-pressed="true"], button[aria-current] { background: var(--soft); bor
 .car .badge { margin-inline-start: .4rem; }
 .car .special { color: var(--warn); background: var(--bg); }
 .car small { display: block; }
+#dispatch[data-density="compact"] .unit-card { padding: .45rem .65rem; }
+#dispatch[data-density="compact"] .car { padding: .12rem .2rem; }
+#dispatch[data-density="compact"] .car label { min-height: 44px; line-height: 1.28; }
+#dispatch[data-density="compact"] .car small { display: inline; margin-inline-end: .4rem; }
+#dispatch[data-density="compact"] .car small:first-of-type { display: block; }
+#dispatch[data-density="compact"] .car .edit { padding-inline: .45rem; }
+#list { overflow-anchor: none; }
+#filterPanel > * + *, #baseSettings details > * + *, #auditSettings > * + * { margin-block-start: .55rem; }
+.audit-summary { width: 100%; margin-block: .65rem; text-align: start; }
+.audit-entry { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; justify-content: space-between; }
+.audit-entry p { flex: 1 1 10rem; overflow-wrap: anywhere; }
+.dispatch-tools button, .shortcut-bar button { padding-inline: .35rem; }
 .tablewrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: .875rem; white-space: nowrap; }
 th, td { padding: .5rem; border-bottom: 1px solid var(--line); text-align: end; }
@@ -141,19 +154,21 @@ tfoot { font-weight: 700; }
 #reviewUndoInfo, #toast { overflow-wrap: anywhere; }
 .changelog p { font-size: .9rem; color: var(--muted); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-.bottom-nav {
+.bottom-dock {
   position: fixed;
   z-index: 2;
   inset: auto 0 0;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0,1fr));
-  gap: .25rem;
   padding: .4rem max(.35rem, env(safe-area-inset-right))
     calc(.4rem + env(safe-area-inset-bottom)) max(.35rem, env(safe-area-inset-left));
   background: var(--panel);
   border-top: 1px solid var(--line);
   box-shadow: 0 -4px 24px #0a2c1810;
 }
+.bottom-nav, .shortcut-bar, .copy-options { display: grid; gap: .25rem; }
+.bottom-nav { grid-template-columns: repeat(5, minmax(0,1fr)); }
+.shortcut-bar { grid-template-columns: repeat(4, minmax(0,1fr)); padding-bottom: .3rem; border-bottom: 1px solid var(--line); margin-bottom: .3rem; }
+.shortcut-bar button { font-size: .8rem; line-height: 1.2; }
+.copy-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
 .bottom-nav button { border-color: transparent; font-size: .8rem; padding: .2rem .1rem; }
 .bottom-nav span { display: block; font-size: 1.1rem; line-height: 1.2; }
 dialog {
@@ -183,19 +198,23 @@ dialog::backdrop { background: #0b1b14a0; }
 #deleteDatesStep { margin-block: .5rem; }
 #deleteDatesList { max-height: 30vh; overflow: auto; padding-inline-start: 1.5rem; }
 #deleteDatesDialog .row { justify-content: space-between; }
-#editForm { max-height: inherit; overflow: auto; padding: 0 1rem; }
-#editForm > label { margin-top: .6rem; }
-#editForm > .row, #editForm > p { margin-block: .65rem; }
-#editForm > .row:first-child, #editForm footer { position: sticky; z-index: 1; background: var(--panel); }
-#editForm > .row:first-child { top: 0; margin-top: 0; padding-top: .55rem; }
-#editForm footer { bottom: 0; padding: .35rem 0 calc(.45rem + env(safe-area-inset-bottom)); }
+.operation-dialog { overflow: hidden; padding: 0; }
+.dialog-form { display: flex; flex-direction: column; max-height: inherit; gap: .4rem; padding: .65rem .85rem; }
+.dialog-body { overflow: auto; min-height: 0; flex: 1 1 auto; overscroll-behavior: contain; padding: .2rem; }
+.dialog-actions { justify-content: flex-end; }
+#reviewDialog .dialog-actions { justify-content: space-between; }
+#editForm footer { padding-block-end: env(safe-area-inset-bottom); }
 #editForm footer button { width: 100%; }
+#editorDiff:empty, #editorMessage:empty, #batchError:empty, #copyMessage:empty { display: none; }
+.input-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .35rem; }
+.input-action button { font-size: .8rem; padding-inline: .35rem; }
+#updateSettings > summary h2 { display: inline; font-size: inherit; margin-inline-end: .55rem; }
 #editorMessage { color: var(--warn); font-size: .85rem; }
-#toast { position: fixed; z-index: 3; inset: auto 1rem calc(4.6rem + env(safe-area-inset-bottom)); margin-inline: auto; width: fit-content; max-width: calc(100% - 2rem); padding: .55rem .8rem; border-radius: .65rem; background: var(--hero); color: white; }
+#toast { position: fixed; z-index: 3; inset: auto 1rem calc(var(--dock-height, 4.75rem + env(safe-area-inset-bottom)) + .3rem); margin-inline: auto; width: fit-content; max-width: calc(100% - 2rem); padding: .55rem .8rem; border-radius: .65rem; background: var(--hero); color: white; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (min-width: 42rem) {
   .field-grid, .chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .bottom-nav { inset-inline: max(0px, calc((100% - 34rem) / 2)); border-radius: 1rem 1rem 0 0; }
+  .bottom-dock { inset-inline: max(0px, calc((100% - 34rem) / 2)); border-radius: 1rem 1rem 0 0; }
 }
 .storage-banner {
   background: var(--panel);

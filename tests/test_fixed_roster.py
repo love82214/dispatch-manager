@@ -4,10 +4,11 @@ import json
 from playwright.sync_api import expect
 
 from tests.browser_support import (
+    open_details,
     BrowserCase, DENY_WRITES, FIXTURE, FIXTURE_TEXT, NOW, TODAY, TOMORROW, VERSION, YESTERDAY,
     get_download, hold_write_lock, navigate, persisted, restore, stored_text, wait_cache, wait_for_writes, warn,
 )
-from tests.test_roster import apply_import, plain_report, rows_by_id, show_import, vehicle
+from tests.test_roster import apply_import, expect_unchanged_import, plain_report, rows_by_id, show_import, vehicle
 
 
 def open_fixed(page):
@@ -144,7 +145,7 @@ class FragmentImport(BrowserCase):
             page.locator('#parseFragment').click()
             expect(page.locator('#importScopeNotice')).to_contain_text('只能合併')
             expect(page.locator('#parseResult')).to_contain_text('辨識 1 輛')
-            expect(page.locator('#apply')).to_be_enabled()
+            expect_unchanged_import(page)
             self.assertEqual(stored_text(page), FIXTURE_TEXT)
 
     def test_warning_summary_duplicate_focus_and_relevant_crew_only(self):
@@ -184,8 +185,7 @@ class FragmentImport(BrowserCase):
         with self.app(seed=json.dumps(seed)) as (page, _):
             show_import(page, '保 - 悍馬1\n軍2-00000')
             expect(page.locator('#importStatuses select')).to_have_count(0)
-            expect(page.locator('#apply')).to_be_enabled()
-            apply_import(page)
+            expect_unchanged_import(page)
             self.assertEqual(persisted(page)['rows'], seed['rows'])
             show_import(page, '保 - 悍馬1\n軍2-00000')
             page.locator('#importFieldPolicy').select_option('clear')
@@ -208,6 +208,7 @@ class FixedRoster(BrowserCase):
             self.assertEqual(before['rows'], [])
             self.assertEqual(before['history'], {})
             self.assertEqual(before['fixedUndo']['rows'], [])
+            open_details(page, 'safetySettings')
             backup = get_download(page, '#backup')[1]
             accept_next(page)
             page.locator('#undoFixed').click()
@@ -259,8 +260,8 @@ class FixedRoster(BrowserCase):
             expect(page.locator('#importMode')).to_have_value('merge')
             expect(page.locator('#importCheckPolicy')).to_be_hidden()
             diff = page.locator('#importDiff')
-            for text in ('原有 2 輛 → 更新後 3 輛', '新增車輛 1 輛', '移除車輛 0 輛', '人員異動 1 輛',
-                         '排組異動 1 輛', '任務異動 1 輛', '派遣狀態異動 1 輛', '未變更車輛 1 輛'):
+            for text in ('原有 2 輛 → 更新後 3 輛', '新增 1・移除 0・修改 1・未變更 1', '新增車輛 1 輛',
+                         '人員異動 1 輛', '排組異動 1 輛', '任務異動 1 輛', '派遣狀態異動 1 輛'):
                 expect(diff).to_contain_text(text)
             apply_import(page)
             result = persisted(page)
