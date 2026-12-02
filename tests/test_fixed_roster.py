@@ -6,7 +6,7 @@ from playwright.sync_api import expect
 from tests.browser_support import (
     open_details,
     BrowserCase, DENY_WRITES, FIXTURE, FIXTURE_TEXT, NOW, TODAY, TOMORROW, VERSION, YESTERDAY,
-    get_download, hold_write_lock, navigate, persisted, restore, stored_text, wait_cache, wait_for_writes, warn,
+    get_download, hold_write_lock, learned_people, navigate, persisted, restore, stored_text, wait_cache, wait_for_writes, warn,
 )
 from tests.test_roster import apply_import, expect_unchanged_import, plain_report, rows_by_id, show_import, vehicle
 
@@ -238,7 +238,7 @@ class FixedRoster(BrowserCase):
             accept_next(page)
             page.locator('#undoFixed').click()
             expect(page.locator('#toast')).to_have_text('已還原上一次固定名單')
-            self.assertEqual(persisted(page), FIXTURE)
+            self.assertEqual(persisted(page), dict(FIXTURE, crewDirectory=learned_people(known['id'], '虛構固定異動')))
             page.locator('#addFixed').click()
             page.locator('#eId').fill('軍K-00100')
             save_fixed(page)

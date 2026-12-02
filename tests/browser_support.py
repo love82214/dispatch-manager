@@ -147,6 +147,11 @@ def persisted(page):
     return json.loads(stored_text(page))
 
 
+def learned_people(vehicle, *names):
+    return [{'name': name, 'active': True, 'uses': [{'id': vehicle, 'at': int(NOW.timestamp() * 1000)}]}
+            for name in names]
+
+
 def get_download(page, button):
     with page.expect_download() as event:
         page.locator(button).click()

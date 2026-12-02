@@ -64,7 +64,7 @@ jobs:
         env:
           BROWSER: ${{ matrix.engine }}
           UPGRADE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster tests.test_review tests.test_fixed_roster tests.test_operations -v
+        run: python -m unittest tests.test_browser tests.test_storage tests.test_history tests.test_roster tests.test_review tests.test_fixed_roster tests.test_operations tests.test_crew_workflow -v
 
   gate:
     name: Release gate
