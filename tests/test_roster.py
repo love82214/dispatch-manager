@@ -6,6 +6,7 @@ from datetime import datetime
 from playwright.sync_api import expect
 
 from tests.browser_support import (
+    open_details, open_copy,
     DENY_WRITES, FICTIONAL_ROW, FIXTURE, FIXTURE_TEXT, NOW, TODAY, TOMORROW, VERSION, YESTERDAY, BrowserCase,
     assert_stats, get_download, navigate, persisted, restore, runtime_at, stored_text, wait_cache,
 )
@@ -37,6 +38,11 @@ def apply_import(page, *, accept=True):
     if accept:
         expect(page.locator('#preview')).to_be_hidden()
         expect(page.locator('#toast')).to_have_text('已套用名單')
+
+
+def expect_unchanged_import(page):
+    expect(page.locator('#importScopeNotice')).to_contain_text('與現有資料相同，無需儲存')
+    expect(page.locator('#apply')).to_be_disabled()
 
 
 SAMPLE_TEXT = """衛
@@ -172,11 +178,10 @@ class RosterRegression(BrowserCase):
         with self.app(seed=FIXTURE_TEXT) as (page, _):
             show_import(page, '排組：虛構測試組\n軍T-00000')
             expect(page.locator('#importCheckPolicy')).to_be_visible()
-            expect(page.locator('#apply')).to_be_enabled()
+            expect_unchanged_import(page)
             expect(page.locator('#importStatuses select')).to_have_count(0)
             expect(page.locator('#importWarning')).to_contain_text('部分車長或駕駛')
             self.assertEqual(stored_text(page), FIXTURE_TEXT)
-            apply_import(page)
             self.assertEqual(persisted(page), FIXTURE)
 
     def test_manual_paste_omitting_status_does_not_reset_special_dispatch(self):
@@ -185,12 +190,11 @@ class RosterRegression(BrowserCase):
         with self.app(seed=seed) as (page, _):
             show_import(page, '虛構測試組\n軍T-00000')
             page.locator('#importCheckPolicy').select_option('keep')
-            expect(page.locator('#apply')).to_be_enabled()
+            expect_unchanged_import(page)
             expect(page.locator('#importStatuses select')).to_have_count(0)
             page.locator('#onlyImportProblems').uncheck()
             expect(page.locator('#importStatuses select option[value="keep"]')).to_have_text('沿用本機・不派')
             self.assertEqual(stored_text(page), seed)
-            apply_import(page)
             self.assertEqual(persisted(page), original)
 
     def test_duplicate_source_vehicle_cannot_merge_into_fixed_or_daily_records(self):
@@ -298,6 +302,7 @@ class ReportSummary(BrowserCase):
         seed = json.dumps(dict(FIXTURE, rows=REPORT_ROWS), ensure_ascii=False)
         with self.app(width=320, seed=seed, init=CAPTURE_CLIPBOARD) as (page, _):
             navigate(page, 'settings')
+            open_details(page, 'displaySettings')
             page.locator('#fontSize').select_option('large')
             navigate(page, 'records')
             page.locator(f'[data-preview-date="{TODAY}"]').click()
@@ -327,14 +332,19 @@ class ReportSummary(BrowserCase):
             ordinary = get_download(page, '#export')
             self.assertEqual(ordinary[1].decode('utf-8-sig'), text)
             navigate(page, 'overview')
-            self.assertEqual(get_download(page, '[data-quick="export"]'), ordinary)
+            page.locator('[data-quick="export"]').click()
+            self.assertEqual(get_download(page, '[data-export-report]'), ordinary)
+            page.locator('#copyDialog button[type=submit]').click()
             navigate(page, 'records')
+            open_copy(page)
             page.locator('#copy').click()
             expect(page.locator('#toast')).to_have_text('已複製')
             self.assertEqual(page.evaluate('window.fixtureClipboardText'), text)
             page.evaluate('window.fixtureRejectClipboard = true')
+            open_copy(page)
             page.locator('#copy').click()
             expect(page.locator('#copyFallback')).to_have_value(text)
+            open_copy(page)
             page.locator('#copyPending').click()
             pending = page.locator('#copyFallback').input_value()
             self.assertEqual(pending.splitlines()[:3], [
@@ -344,6 +354,7 @@ class ReportSummary(BrowserCase):
             self.assertIn('軍7-00000（未確認）', pending)
             self.assertNotIn('軍2-00001', pending)
             page.evaluate('window.fixtureRejectClipboard = false')
+            open_copy(page)
             page.locator('#copyPending').click()
             expect(page.locator('#toast')).to_have_text('已複製')
             self.assertEqual(page.evaluate('window.fixtureClipboardText'), pending)
@@ -381,8 +392,7 @@ class ReportSummary(BrowserCase):
             page.locator('#importCheckPolicy').select_option('keep')
             expect(page.locator('#importStatusReview')).to_be_visible()
             expect(page.locator('#importStatusWarning')).to_contain_text('2 輛')
-            expect(page.locator('#apply')).to_be_enabled()
-            apply_import(page)
+            expect_unchanged_import(page)
             self.assertEqual(rows_by_id(persisted(page)['rows']), rows_by_id(rows))
             self.assertEqual(persisted(page)['history'], FIXTURE['history'])
             self.assertEqual(persisted(page)['base'], FIXTURE['base'])
@@ -417,7 +427,7 @@ class ReportSummary(BrowserCase):
                         self.assertIn('派遣狀態：不派 任務：虛構巡檢任務', text)
                     show_import(page, text)
                     expect(page.locator('#importCheckPolicy')).to_have_value('keep')
-                    apply_import(page)
+                    expect_unchanged_import(page)
                     self.assertEqual(rows_by_id(persisted(page)['rows']), rows_by_id(rows))
             navigate(page, 'statistics')
             assert_stats(page, len(rows))
@@ -469,8 +479,7 @@ class ReportSummary(BrowserCase):
             expect(page.locator('#formatPreview')).to_have_text(custom)
             self.assertEqual(plain_report(page), custom)
             show_import(page, custom)
-            expect(page.locator('#apply')).to_be_enabled()
-            apply_import(page)
+            expect_unchanged_import(page)
             self.assertEqual(rows_by_id(persisted(page)['rows']), rows_by_id(REPORT_ROWS))
 
     def test_ambiguous_status_named_task_requires_explicit_classification(self):
@@ -497,12 +506,12 @@ class ReportSummary(BrowserCase):
             self.assertEqual(stored_text(page), seed)
             fields.nth(0).select_option('status')
             fields.nth(1).select_option('task')
-            apply_import(page)
+            expect_unchanged_import(page)
             self.assertEqual(rows_by_id(persisted(page)['rows']), rows_by_id(rows))
             show_import(page, plain_report(page))
             expect(page.locator('#importCategories select')).to_have_count(1)
             page.locator('#importCategories select').select_option('task')
-            apply_import(page)
+            expect_unchanged_import(page)
             self.assertEqual(rows_by_id(persisted(page)['rows']), rows_by_id(rows))
 
     def test_tampered_modern_reports_stop_import_on_conflicts_counts_and_missing_rows(self):
@@ -532,9 +541,11 @@ class ReportSummary(BrowserCase):
         seed = json.dumps(dict(FIXTURE, rows=REPORT_ROWS))
         with self.app(seed=seed, init=CAPTURE_CLIPBOARD) as (page, _):
             text = plain_report(page)
+            open_copy(page)
             page.locator('#copy').click()
             expect(page.locator('#toast')).to_have_text('已複製')
             page.evaluate('window.fixtureRejectClipboard = true')
+            open_copy(page)
             page.locator('#copy').click()
             expect(page.locator('#copyFallback')).to_have_value(text)
             page.evaluate(r'''() => {
@@ -551,18 +562,24 @@ class ReportSummary(BrowserCase):
                              ['保 - 悍馬1', '保 - 悍馬2'], ['列管14輛', '列管15輛']):
                 with self.subTest(replaced=replaced):
                     page.evaluate('mutation => window.fixtureCorruption = mutation', replaced)
+                    open_copy(page)
                     page.locator('#copy').click()
-                    expect(page.locator('#toast')).to_contain_text('報表輸出已停止')
+                    expect(page.locator('#copyMessage')).to_contain_text('報表輸出已停止')
                     expect(page.locator('#copyFallback')).to_be_hidden()
+                    page.locator('#copyDialog button[type=submit]').click()
                     page.locator('#export').click()
                     expect(page.locator('#toast')).to_contain_text('報表輸出已停止')
                     navigate(page, 'overview')
                     page.locator('[data-quick="export"]').click()
-                    expect(page.locator('#toast')).to_contain_text('報表輸出已停止')
+                    page.locator('[data-export-report]').click()
+                    expect(page.locator('#copyMessage')).to_contain_text('報表輸出已停止')
+                    page.locator('#copyDialog button[type=submit]').click()
                     navigate(page, 'records')
             page.evaluate("window.fixtureCorruption = ['列管2輛', '列管3輛']")
+            open_copy(page)
             page.locator('#copyPending').click()
-            expect(page.locator('#toast')).to_contain_text('報表輸出已停止')
+            expect(page.locator('#copyMessage')).to_contain_text('報表輸出已停止')
+            page.locator('#copyDialog button[type=submit]').click()
             page.locator(f'[data-preview-date="{TODAY}"]').click()
             page.evaluate("window.fixtureCorruption = ['列管14輛', '列管20輛']")
             page.locator(f'[data-preview-date="{TODAY}"]').click()
@@ -621,6 +638,7 @@ class VehicleTypeRegression(BrowserCase):
             page.locator('#overviewTypesPanel summary').click()
             expect(page.locator('#overviewTypes')).to_contain_text('吊桿車')
             navigate(page, 'dispatch')
+            open_details(page, 'filterPanel')
             page.locator('#typeFilter').select_option('H')
             expect(page.locator('[data-edit]')).to_have_count(1)
             expect(page.locator('[data-edit]')).to_have_attribute('data-edit', '軍H-00000')
@@ -632,6 +650,7 @@ class VehicleTypeRegression(BrowserCase):
         seed = json.dumps(original, ensure_ascii=False)
         with self.app(width=320, seed=seed) as (page, _):
             navigate(page, 'settings')
+            open_details(page, 'baseSettings')
             page.locator('#vehicleSettings summary').click()
             page.locator('#catalogCode').fill('軍Ｑ')
             page.locator('#catalogName').fill('虛構巡檢車')
@@ -665,12 +684,14 @@ class VehicleTypeRegression(BrowserCase):
             self.assertFalse(rows_by_id(saved['rows'])['軍1-00000']['checked'])
             page.reload()
             navigate(page, 'dispatch')
+            open_details(page, 'filterPanel')
             page.locator('#typeFilter').select_option('Q')
             expect(page.locator('[data-edit]')).to_have_count(2)
             navigate(page, 'statistics')
             expect(page.locator('#taskStats .chart-row').filter(has_text='虛構指定車種任務')
                    .get_by_text('虛構巡檢車2 1')).to_be_visible()
             navigate(page, 'settings')
+            open_details(page, 'baseSettings')
             page.locator('#vehicleSettings summary').click()
             page.once('dialog', lambda dialog: dialog.accept())
             page.locator('[aria-label="移除 軍Q"]').click()
@@ -734,7 +755,7 @@ class DispatchV101Regression(BrowserCase):
             field = page.locator('#importStatuses select')
             expect(field.locator('option[value="keep"]')).to_have_text('沿用本機・不派')
             page.locator('#keepImportStatuses').click()
-            apply_import(page)
+            expect_unchanged_import(page)
             self.assertEqual(persisted(page), original)
 
     def test_legacy_unit_and_type_preferences_remain_compatible(self):
@@ -763,6 +784,7 @@ class DispatchV101Regression(BrowserCase):
             page.locator(f'[data-preview-date="{YESTERDAY}"]').click()
             expect(page.locator('#historyText')).to_contain_text('虛構消防特裝車1')
             navigate(page, 'dispatch')
+            open_details(page, 'filterPanel')
             page.locator('#unit').select_option('無')
             expect(page.locator('[data-edit]')).to_have_count(2)
             page.locator('[data-edit="軍K-00000"]').click()
@@ -771,6 +793,7 @@ class DispatchV101Regression(BrowserCase):
             page.locator('#closeEditor').click()
             self.assertEqual(stored_text(page), seed)
             navigate(page, 'settings')
+            open_details(page, 'baseSettings')
             page.locator('#vehicleSettings summary').click()
             page.once('dialog', lambda dialog: dialog.accept())
             page.locator('[aria-label="移除 軍7"]').click()
@@ -784,6 +807,7 @@ class DispatchV101Regression(BrowserCase):
 def open_task_settings(page):
     navigate(page, 'settings')
     if page.locator('#taskSettings').get_attribute('open') is None:
+        open_details(page, 'baseSettings')
         page.locator('#taskSettings summary').click()
     expect(page.locator('#taskEntries')).to_contain_text('消防編組')
 
@@ -791,6 +815,7 @@ def open_task_settings(page):
 def begin_task_edit(page, vehicle_id='軍T-00000'):
     navigate(page, 'dispatch')
     if page.locator('#taskFilter').input_value():
+        open_details(page, 'filterPanel')
         page.locator('#taskFilter').select_option('')
     page.locator(f'[data-edit="{vehicle_id}"]').click()
     return page.locator('#eTaskChoice')
@@ -867,6 +892,7 @@ class TaskCatalogueRegression(BrowserCase):
             expect(page.locator('#taskEntries strong').nth(8)).to_have_text('虛構新任務名稱')
             page.locator('[aria-label="停用任務 虛構新任務名稱"]').click()
             expect(page.locator('[aria-label="重新啟用任務 虛構新任務名稱"]')).to_be_visible()
+            open_details(page, 'safetySettings')
             backup = get_download(page, '#backup')[1]
             before = persisted(page)
             page.reload()
@@ -900,9 +926,11 @@ class TaskCatalogueRegression(BrowserCase):
             self.assertEqual(stored_text(page), FIXTURE_TEXT)
             apply_import(page)
             self.assertIn({'name': '虛構匯入任務', 'active': True}, persisted(page)['taskCatalogue'])
+            open_details(page, 'filterPanel')
             page.locator('#taskFilter').select_option(label='虛構匯入任務')
             expect(page.locator('[data-edit]')).to_have_count(1)
-            page.locator('#taskFilter').select_option(label='無指定任務')
+            open_details(page, 'filterPanel')
+            page.locator('#taskFilter').select_option(label='未指定任務')
             expect(page.locator('[data-edit]')).to_have_count(0)
             show_import(page, second)
             apply_import(page)
