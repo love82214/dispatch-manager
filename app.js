@@ -3872,7 +3872,7 @@ const storageViewReady = openStorageView();
 SheetsBridgeUI.bind({
   snapshot:()=>({date:selectedDate,revision:storedText,rows:clone(activeRows())}),
   units:()=>[...new Set([...ORDER,...groups(activeRows()),...unitCatalogue().filter(x=>x.active).map(x=>x.name)])].filter(x=>x&&x!==UNCONFIRMED_UNIT),
-  canChange:()=>!writing&&canWrite()&&(!followingToday||selectedDate===dateNow())&&storedText!==undefined&&localStorage.getItem(KEY)===storedText,
+  canChange:()=>{try{return !writing&&canWrite()&&(!followingToday||selectedDate===dateNow())&&storedText!==undefined&&localStorage.getItem(KEY)===storedText;}catch{return false;}},
   apply:async (snapshot,next)=>{
     if(!validRows(next)||snapshot.date!==selectedDate||guardDay())return false;
     const saved=await changeRecord(snapshot.date,(rows)=>{
