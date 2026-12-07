@@ -3869,6 +3869,21 @@ render();
 refreshDate();
 const storageViewReady = openStorageView();
 
+SheetsBridgeUI.bind({
+  snapshot:()=>({date:selectedDate,revision:storedText,rows:clone(activeRows())}),
+  units:()=>[...new Set([...ORDER,...groups(activeRows()),...unitCatalogue().filter(x=>x.active).map(x=>x.name)])].filter(x=>x&&x!==UNCONFIRMED_UNIT),
+  canChange:()=>!writing&&canWrite()&&(!followingToday||selectedDate===dateNow())&&storedText!==undefined&&localStorage.getItem(KEY)===storedText,
+  apply:async (snapshot,next)=>{
+    if(!validRows(next)||snapshot.date!==selectedDate||guardDay())return false;
+    const saved=await changeRecord(snapshot.date,(rows)=>{
+      if(snapshot.date!==selectedDate||storedText!==snapshot.revision||JSON.stringify(rows)!==JSON.stringify(snapshot.rows))return null;
+      return next;
+    },{learnCrew:true});
+    if(saved)renderPreservingScroll();
+    return saved;
+  }
+});
+
 // Update only static application assets; records are not transmitted.
 let reg=null, updating=false, waitingWorker=null;
 const versionMsg=s=>{$('versionStatus').textContent=s};
@@ -3893,7 +3908,7 @@ function applyWaiting() {
 function offerWorker(w){if(!w)return;waitingWorker=w;versionMsg('新版本已下載，編輯完成後自動更新。');applyWaiting();}
 async function checkVersion(manual=false){if(!reg){if(manual)versionMsg('自動更新需使用 HTTPS 網站及支援 Service Worker 的瀏覽器。');return;}try{await reg.update();if(reg.waiting&&navigator.serviceWorker.controller)offerWorker(reg.waiting);else if(manual&&!updating)versionMsg('已檢查更新；如有新版將自動套用。');}catch(e){if(manual)versionMsg('目前無法連線檢查，仍可使用本機資料。');}}
 $('checkVersion').onclick=()=>checkVersion(true);
-if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V10.4｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V10.4｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V10.4｜目前環境不支援自動更新');
+if('serviceWorker' in navigator&&window.isSecureContext){let hadController=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController||updating){reloadPending=true;applyWaiting();}else{hadController=true;versionMsg('V10.5｜離線程式已啟用');}});navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{reg=r;if(r.waiting&&navigator.serviceWorker.controller)offerWorker(r.waiting);r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offerWorker(w);});});checkVersion();}).catch(()=>versionMsg('V10.5｜離線快取未啟用，請使用 HTTPS 網站'));setInterval(()=>checkVersion(),900000);setInterval(applyWaiting,1500);}else versionMsg('V10.5｜目前環境不支援自動更新');
 
 window.addEventListener('focus', () => {
   refreshDate();
