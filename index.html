@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#153c33"><meta name="apple-mobile-web-app-capable" content="yes"><title>每日派車管理 V10.4</title><link rel="stylesheet" href="./ui.css"></head>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src https://accounts.google.com/gsi/ https://sheets.googleapis.com; frame-src https://accounts.google.com/gsi/; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#153c33"><meta name="apple-mobile-web-app-capable" content="yes"><title>每日派車管理 V10.5</title><link rel="stylesheet" href="./ui.css"></head>
 <body>
 <main>
   <aside id="storageBanner" class="storage-banner" aria-label="本機資料警告" hidden>
@@ -9,7 +9,7 @@
       <button id="recoverStorage" type="button" hidden>匯入備份</button>
     </div>
   </aside>
-  <header class="masthead"><div class="row between"><h1>每日派車</h1><span class="edition">個人版 <strong>V10.4</strong></span></div></header>
+  <header class="masthead"><div class="row between"><h1>每日派車</h1><span class="edition">個人版 <strong>V10.5</strong></span></div></header>
   <aside id="updateAnnouncement" class="panel" aria-label="版本更新通知" hidden>
     <div class="row between"><strong id="announcementTitle" aria-live="polite"></strong><button id="dismissAnnouncement" type="button">關閉</button></div>
     <details><summary>本版更新內容</summary><ul id="announcementNotes" class="update-notes"></ul></details>
@@ -48,6 +48,7 @@
       <div class="daily-actions">
         <button id="createDailyRoster" type="button" data-command="daily">建立每日名單</button>
         <button id="openQuickCrew" type="button" data-command="crew">快速編組</button>
+        <button id="openSheets" type="button">Google 試算表同步</button>
       </div>
       <label for="search">搜尋</label><input id="search" type="search" placeholder="車號、人員、任務或狀態">
       <details id="filterPanel">
@@ -309,9 +310,9 @@
       </details>
       <div class="row"><button id="backup" type="button">下載完整備份</button><button id="restore" type="button">匯入備份</button><input id="backupFile" type="file" accept=".json,application/json" hidden><button id="reset" class="danger" type="button">重置所選日期</button></div>
     </details>
-    <details class="panel" id="updateSettings"><summary><h2>程式更新</h2><strong>V10.4</strong></summary><p id="versionStatus" class="notice" aria-live="polite">V10.4</p><button id="checkVersion" type="button">檢查程式更新</button>
+    <details class="panel" id="updateSettings"><summary><h2>程式更新</h2><strong>V10.5</strong></summary><p id="versionStatus" class="notice" aria-live="polite">V10.5</p><button id="checkVersion" type="button">檢查程式更新</button>
       <p id="updateUnread" class="badge" hidden>有未讀更新</p>
-      <details class="changelog"><summary>版本更新紀錄</summary><p><strong>V10.4</strong> 快速編組及人員管理版</p><ul class="update-notes"><li>新增建立每日名單及純車輛名單匯入。</li><li>內建本機人員字庫、姓名建議及備份還原。</li><li>批次設定派遣狀態及任務，新增停用狀態。</li><li>支援批次貼上與表格式快速編組。</li><li>複製選單優先顯示派車確認表與各排組統計。</li><li>編組異動與人員字庫共用安全寫入。</li></ul><p><strong>V10.3</strong> 操作介面全面整合版</p><ul class="update-notes"><li>修正人員姓名殘留括弧及舊附註問題。</li><li>新增資料異常檢查及批次清理。</li><li>整合一鍵清除與批次操作。</li><li>新增異動前後比對。</li><li>隱藏零輛車種標籤。</li><li>新增各排組統計一鍵複製。</li><li>新增全部排組展開及收合。</li><li>新增精簡派車模式。</li><li>新增確認後自動隱藏。</li><li>新增底部固定快捷操作列。</li><li>整合快速任務篩選。</li><li>統一文字複製選單。</li><li>新增快速恢復固定人員。</li><li>記憶上次操作設定。</li><li>重整設定頁及共用程式架構。</li><li>改善手機操作效率。</li></ul><p><strong>V10.2</strong> 固定名單管理及智慧匯入修正版</p><ul class="update-notes"><li>辨識新舊排組及部分報表。</li><li>新增狀態批次處理、待核對清單與異常定位。</li><li>新增固定名單獨立管理及異動比對。</li><li>固定名單可複製、匯出還原、套用指定日期及撤銷修改。</li></ul><p><strong>V10.1</strong> 分類及常用任務管理版</p><ul class="update-notes"><li>事故及任務獨立分類，避免車輛重複顯示。</li><li>自訂任務自動儲存為常用選項。</li><li>新增常用任務管理功能。</li><li>軍7車種更新為油罐車。</li><li>軍K車種更新為消防車。</li><li>其他排組更名為無。</li><li>強化報表完整性及重新匯入驗證。</li></ul><p><strong>V10.0</strong> 報表全面美化版</p><ul class="update-notes"><li>精簡報表標題及主要統計。</li><li>移除勾選符號、分類括號及裝飾性分隔線。</li><li>優化事故及任務分類。</li><li>更新車種對照。</li><li>新增自訂車種管理。</li><li>一般派車顯示完整車種統計。</li><li>新增報表格式自訂及即時預覽。</li><li>修正文字重新匯入相容性。</li><li>強化報表完整性驗證。</li></ul><p><strong>V9.9</strong> 精簡明細版的狀態及任務分類改按排組列車，並顯示各車種小計。</p><p><strong>V9.8</strong> 預設精簡報表，並可切換完整明細版或純數量統計版。</p><p><strong>V9.7</strong> 報表的派遣狀態與任務可顯示車輛明細，並可切換為僅顯示數量。</p><p><strong>V9.6</strong> 新增全部或分排組重新核對與撤銷，將一般文字和單日完整資料分開匯出。</p><p><strong>V9.5</strong> 精簡紀錄預覽、文字匯出與複製分享的派車摘要。</p><p><strong>V9.4</strong> 正式支援「其他」與自訂排組。完整文字名單可無損重新匯入。</p><p><strong>V9.3</strong> 日期切換與跨日改為預覽，實際異動才建立紀錄。新增單日及批次刪除。</p><p><strong>V9.2</strong> 手機介面、分頁、統計圖表與顯示設定。</p><p><strong>V9.1</strong> 修正更新按鈕、驗證自動更新。</p></details>
+      <details class="changelog"><summary>版本更新紀錄</summary><p><strong>V10.5</strong> Google 試算表整合測試版</p><ul class="update-notes"><li>派車頁新增選用 Google 試算表連接，手動讀取及寫回。</li><li>依日期、車號及狀態欄底色核對，先預覽再確認。</li><li>保留本機資料、固定名單及原有離線功能。</li></ul><p><strong>V10.4</strong> 快速編組及人員管理版</p><ul class="update-notes"><li>新增建立每日名單及純車輛名單匯入。</li><li>內建本機人員字庫、姓名建議及備份還原。</li><li>批次設定派遣狀態及任務，新增停用狀態。</li><li>支援批次貼上與表格式快速編組。</li><li>複製選單優先顯示派車確認表與各排組統計。</li><li>編組異動與人員字庫共用安全寫入。</li></ul><p><strong>V10.3</strong> 操作介面全面整合版</p><ul class="update-notes"><li>修正人員姓名殘留括弧及舊附註問題。</li><li>新增資料異常檢查及批次清理。</li><li>整合一鍵清除與批次操作。</li><li>新增異動前後比對。</li><li>隱藏零輛車種標籤。</li><li>新增各排組統計一鍵複製。</li><li>新增全部排組展開及收合。</li><li>新增精簡派車模式。</li><li>新增確認後自動隱藏。</li><li>新增底部固定快捷操作列。</li><li>整合快速任務篩選。</li><li>統一文字複製選單。</li><li>新增快速恢復固定人員。</li><li>記憶上次操作設定。</li><li>重整設定頁及共用程式架構。</li><li>改善手機操作效率。</li></ul><p><strong>V10.2</strong> 固定名單管理及智慧匯入修正版</p><ul class="update-notes"><li>辨識新舊排組及部分報表。</li><li>新增狀態批次處理、待核對清單與異常定位。</li><li>新增固定名單獨立管理及異動比對。</li><li>固定名單可複製、匯出還原、套用指定日期及撤銷修改。</li></ul><p><strong>V10.1</strong> 分類及常用任務管理版</p><ul class="update-notes"><li>事故及任務獨立分類，避免車輛重複顯示。</li><li>自訂任務自動儲存為常用選項。</li><li>新增常用任務管理功能。</li><li>軍7車種更新為油罐車。</li><li>軍K車種更新為消防車。</li><li>其他排組更名為無。</li><li>強化報表完整性及重新匯入驗證。</li></ul><p><strong>V10.0</strong> 報表全面美化版</p><ul class="update-notes"><li>精簡報表標題及主要統計。</li><li>移除勾選符號、分類括號及裝飾性分隔線。</li><li>優化事故及任務分類。</li><li>更新車種對照。</li><li>新增自訂車種管理。</li><li>一般派車顯示完整車種統計。</li><li>新增報表格式自訂及即時預覽。</li><li>修正文字重新匯入相容性。</li><li>強化報表完整性驗證。</li></ul><p><strong>V9.9</strong> 精簡明細版的狀態及任務分類改按排組列車，並顯示各車種小計。</p><p><strong>V9.8</strong> 預設精簡報表，並可切換完整明細版或純數量統計版。</p><p><strong>V9.7</strong> 報表的派遣狀態與任務可顯示車輛明細，並可切換為僅顯示數量。</p><p><strong>V9.6</strong> 新增全部或分排組重新核對與撤銷，將一般文字和單日完整資料分開匯出。</p><p><strong>V9.5</strong> 精簡紀錄預覽、文字匯出與複製分享的派車摘要。</p><p><strong>V9.4</strong> 正式支援「其他」與自訂排組。完整文字名單可無損重新匯入。</p><p><strong>V9.3</strong> 日期切換與跨日改為預覽，實際異動才建立紀錄。新增單日及批次刪除。</p><p><strong>V9.2</strong> 手機介面、分頁、統計圖表與顯示設定。</p><p><strong>V9.1</strong> 修正更新按鈕、驗證自動更新。</p></details>
     </details>
   </div>
 </main>
@@ -330,6 +331,34 @@
     <button type="button" data-view="settings"><span aria-hidden="true">⚙︎</span>設定</button>
   </nav>
 </div>
+<dialog id="sheetsDialog" class="compact-dialog operation-dialog" aria-labelledby="sheetsTitle">
+  <div class="dialog-form">
+    <h2 id="sheetsTitle">Google 試算表同步（測試）</h2>
+    <div class="stack dialog-body">
+      <p>作業日期 <strong id="sheetsDate"></strong>。只讀取指定區域，不會自行上傳本機資料。</p>
+      <details open>
+        <summary>連接設定</summary>
+        <label>OAuth 網頁用戶端 ID<input id="sheetsClient" type="text" autocomplete="off" placeholder="…apps.googleusercontent.com"></label>
+        <label>試算表網址或 ID<input id="sheetsFile" type="text" autocomplete="off"></label>
+        <label>工作表名稱<input id="sheetsTab" value="工作表1"></label>
+        <div class="field-grid"><label>日期標題起始列<input id="sheetsStart" type="number" min="1" value="22"></label><label>區域結束列<input id="sheetsEnd" type="number" min="4" value="28"></label></div>
+        <p class="notice">第一列 A 欄須有作業日期及派車標題，第三列為左右兩區表頭（停用、車號、車長、駕駛、任務），A/F 紅底為停用。未指定日期的原表不可直接同步。</p>
+        <label>Google 授權範圍<select id="sheetsMode"><option value="readonly">唯讀</option><option value="write">可寫入（須具備 Google 編輯權限）</option></select></label>
+        <p class="notice">目前使用 Google Sheets 廣域授權，Google 可能允許存取帳號的其他試算表；本功能僅請求上方指定檔案及日期區域。不要輸入用戶端密碼。權杖不保存，連接設定只留本機。</p>
+        <div class="row"><button id="sheetsLoad" type="button">載入授權元件</button><button id="sheetsAuthorize" type="button">Google 授權</button><button id="sheetsDisconnect" type="button">中斷授權</button></div>
+      </details>
+      <p id="sheetsMessage" role="status" class="notice"></p>
+      <button id="sheetsRead" type="button" class="primary">讀取試算表</button>
+      <pre id="sheetsSummary"></pre>
+      <div id="sheetsUnits" class="stack"></div>
+      <p class="notice">試算表空白人員及任務會明確列為清除異動；未列出的車輛不會刪除。停用以外的特殊派遣狀態仍保留本機，其他日期、固定名單及備註不變。</p>
+      <div class="row"><button id="sheetsPull" type="button">預覽套入 App</button><button id="sheetsPush" type="button">預覽寫回試算表</button></div>
+      <pre id="sheetsDiff"></pre>
+      <p class="notice">寫入前會重新讀取比對，但 Google 試算表不是交易式資料庫；同步時請避免其他人同時編輯。</p>
+    </div>
+    <div class="row"><button id="sheetsConfirm" type="button" class="primary">確認套用</button><button id="sheetsClose" type="button">關閉</button></div>
+  </div>
+</dialog>
 <dialog id="reviewDialog" class="compact-dialog operation-dialog" aria-labelledby="reviewTitle" aria-describedby="reviewDate">
   <form method="dialog" class="dialog-form">
     <h2 id="reviewTitle">批次操作</h2>
@@ -484,5 +513,7 @@
 <script src="./crew-directory.js" defer></script>
 <script src="./roster-input.js" defer></script>
 <script src="./crew-workspace.js" defer></script>
+<script src="./sheets-bridge.js" defer></script>
+<script src="./sheets-bridge-ui.js" defer></script>
 <script src="./app.js" defer></script>
 </body></html>

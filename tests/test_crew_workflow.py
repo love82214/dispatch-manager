@@ -546,3 +546,105 @@ class IntegratedBatch(BrowserCase):
             exported = get_download(page, '[data-export-report]')
             self.assertTrue(exported[0].endswith('.txt'))
             self.assertIn('派車確認表', exported[1].decode('utf-8-sig'))
+
+
+# Google transport is mocked; the test exercises the actual dialog and local writer.
+SHEETS_MOCK = """
+window.sheetsMock = {posts:0, captain:'虛構雲端車長', driver:'虛構雲端駕駛', task:'虛構雲端任務', stopped:false, forbidden:false, wrongDate:false};
+window.google = {accounts:{oauth2:{
+  initTokenClient: options => ({requestAccessToken:()=>options.callback({access_token:'synthetic-test-token',expires_in:3600})}),
+  hasGrantedAllScopes:()=>true, revoke:(_token, callback)=>callback()
+}}};
+const originalFetch = window.fetch.bind(window);
+window.fetch = async (url, opts={}) => {
+  if (!String(url).startsWith('https://sheets.googleapis.com/')) return originalFetch(url,opts);
+  const x=window.sheetsMock;
+  if (opts.method==='POST') {
+    x.posts++;
+    if(x.forbidden) return {ok:false,status:403};
+    for(const r of JSON.parse(opts.body).requests){
+      const patch=r.updateCells, col=patch.start.columnIndex, cell=patch.rows[0].values[0];
+      if(patch.start.rowIndex!==24 || patch.start.sheetId!==0) throw Error('Unexpected mock write location');
+      if(col===0) x.stopped=cell.userEnteredValue?.stringValue==='停用';
+      else if(col===2) x.captain=cell.userEnteredValue?.stringValue??'';
+      else if(col===3) x.driver=cell.userEnteredValue?.stringValue??'';
+      else if(col===4) x.task=cell.userEnteredValue?.stringValue??'';
+      else throw Error('Unexpected mock write column');
+    }
+    return {ok:true,json:async()=>({})};
+  }
+  const cell=(formattedValue, rgbColor)=>({formattedValue,...(rgbColor?{effectiveFormat:{backgroundColorStyle:{rgbColor}}}:{})});
+  const date=x.wrongDate?'2000-01-01':'__TODAY__';
+  const header=['停用','車號','車長','駕駛','任務'];
+  return {ok:true,json:async()=>({sheets:[{properties:{sheetId:0,title:'工作表1'},data:[{startRow:21,startColumn:0,rowData:[
+    {values:[cell(date+' 派車測試')]},{values:[]},{values:[...header,...header].map(s=>cell(s))},
+    {values:[cell(x.stopped?'停用':'',x.stopped?{red:1,green:0,blue:0}:{red:1,green:1,blue:1}),cell('軍T-00000'),cell(x.captain),cell(x.driver),cell(x.task)]}
+  ]}]}]})};
+};
+""".replace('__TODAY__', TODAY)
+
+
+class SheetsIntegration(BrowserCase):
+    def connect(self, page, mode='readonly'):
+        navigate(page, 'dispatch')
+        page.locator('#openSheets').click()
+        page.locator('#sheetsClient').fill('123456-synthetic.apps.googleusercontent.com')
+        page.locator('#sheetsFile').fill('synthetic-sheet-test')
+        page.locator('#sheetsMode').select_option(mode)
+        page.locator('#sheetsLoad').click()
+        page.locator('#sheetsAuthorize').click()
+        expect(page.locator('#sheetsMessage')).to_contain_text('Google 授權成功')
+        page.locator('#sheetsRead').click()
+
+    def test_read_only_pull_changes_only_selected_date(self):
+        with self.app(seed=FIXTURE_TEXT, init=SHEETS_MOCK, width=320) as (page, _):
+            self.connect(page)
+            expect(page.locator('#sheetsSummary')).to_contain_text('試算表 1 輛')
+            self.assertEqual(stored_text(page), FIXTURE_TEXT)
+            expect(page.locator('#sheetsPush')).to_be_disabled()
+            page.locator('#sheetsPull').click()
+            expect(page.locator('#sheetsDiff')).to_contain_text('虛構雲端車長')
+            self.assertEqual(stored_text(page), FIXTURE_TEXT)
+            page.locator('#sheetsConfirm').click()
+            expect(page.locator('#sheetsMessage')).to_contain_text('已套用至所選日期')
+            result = persisted(page)
+            self.assertEqual(result['base'], FIXTURE['base'])
+            self.assertEqual(result['history'], FIXTURE['history'])
+            self.assertEqual(result['rows'][0]['captain'], '虛構雲端車長')
+            self.assertEqual(result['rows'][0]['note'], FIXTURE['rows'][0]['note'])
+            self.assertFalse(result['rows'][0]['checked'])
+            self.assertEqual(page.evaluate('window.sheetsMock.posts'), 0)
+            self.assertNotIn('synthetic-test-token', page.evaluate('JSON.stringify(localStorage)'))
+
+    def test_write_preview_conflict_and_verified_write(self):
+        with self.app(seed=FIXTURE_TEXT, init=SHEETS_MOCK) as (page, _):
+            self.connect(page, 'write')
+            expect(page.locator('#sheetsSummary')).to_contain_text('試算表 1 輛')
+            page.locator('#sheetsPush').click()
+            expect(page.locator('#sheetsDiff')).to_contain_text('本機 → 試算表')
+            page.evaluate("window.sheetsMock.captain='虛構其他編輯'")
+            page.locator('#sheetsConfirm').click()
+            expect(page.locator('#sheetsMessage')).to_contain_text('試算表已異動')
+            self.assertEqual(page.evaluate('window.sheetsMock.posts'), 0)
+            page.locator('#sheetsRead').click()
+            expect(page.locator('#sheetsMessage')).to_contain_text('讀取完成')
+            page.locator('#sheetsPush').click()
+            page.locator('#sheetsConfirm').click()
+            expect(page.locator('#sheetsMessage')).to_contain_text('讀回驗證')
+            self.assertEqual(page.evaluate('window.sheetsMock.captain'), FIXTURE['rows'][0]['captain'])
+            self.assertEqual(page.evaluate('window.sheetsMock.posts'), 1)
+            self.assertEqual(stored_text(page), FIXTURE_TEXT)
+
+    def test_date_guard_and_google_permission_denied(self):
+        with self.app(seed=FIXTURE_TEXT, init=SHEETS_MOCK) as (page, _):
+            page.evaluate('window.sheetsMock.wrongDate=true')
+            self.connect(page, 'write')
+            expect(page.locator('#sheetsMessage')).to_contain_text('日期標題不符')
+            expect(page.locator('#sheetsPull')).to_be_disabled()
+            page.evaluate('window.sheetsMock.wrongDate=false; window.sheetsMock.forbidden=true')
+            page.locator('#sheetsRead').click()
+            expect(page.locator('#sheetsMessage')).to_contain_text('讀取完成')
+            page.locator('#sheetsPush').click()
+            page.locator('#sheetsConfirm').click()
+            expect(page.locator('#sheetsMessage')).to_contain_text('Google 拒絕操作')
+            self.assertEqual(stored_text(page), FIXTURE_TEXT)

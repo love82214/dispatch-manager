@@ -23,12 +23,7 @@ HTML_LABELS = (
 JS_LABEL = re.compile(r'\bV' + VERSION_PATTERN + r'(?=｜)')
 UI_LOG = '<details class="changelog"><summary>版本更新紀錄</summary>'
 LOG_FIELDS = ('新增', '修正', '根因', '影響範圍', '測試', '提交', '尚未實機驗證')
-CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "connect-src 'none'; img-src 'self' data:; worker-src 'self'; "
-    "object-src 'none'; base-uri 'none'; form-action 'none'"
-)
-
+CSP = "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src https://accounts.google.com/gsi/ https://sheets.googleapis.com; frame-src https://accounts.google.com/gsi/; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 def require(condition, message):
     if not condition:
