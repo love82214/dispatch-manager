@@ -19,7 +19,7 @@ const SheetsBridgeUI = (() => {
       el('sheetsPush').disabled=busy||!source||!SheetsBridge.canPush()||!adapter.canChange();
       el('sheetsConfirm').disabled=busy||!proposal||!proposal.diffs.length||!adapter.canChange()||(proposal.direction==='push'&&!SheetsBridge.canPush());
     }
-    function readConfig(){return SheetsBridge.config({...Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])),date:adapter.snapshot().date});}
+    function readConfig(){const date=adapter.snapshot().date;if(date!==el('sheetsDate').textContent)throw Error('作業日期已變更，請關閉後重新開啟同步。');return SheetsBridge.config({...Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])),date});}
     function savePrefs() {
       try {localStorage.setItem(PREF,JSON.stringify(Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value]))));}
       catch {message('連接設定無法保存在本機，這次仍可使用。');}
